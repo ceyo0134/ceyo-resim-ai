@@ -80,6 +80,7 @@
           <select id="model">
             <option value="turbo">Turbo (en hızlı)</option>
             <option value="sd15">SD 1.5 (LoRA uyumlu)</option>
+            <option value="sdxl">SDXL Illustrious (anime, yavaş)</option>
           </select>
         </div>
         <div>
@@ -131,7 +132,7 @@
         <button id="loraDosyaBtn" class="ikincil" disabled>Dosyadan yükle</button>
       </div>
       <input id="loraDosya" type="file" accept=".safetensors" class="gizli">
-      <div class="kucuk" style="margin-top:6px">Sadece <b>SD 1.5</b> LoRA'ları çalışır (SDXL, Pony, Flux çalışmaz). Dosyadan yüklemede sınır ~100 MB.</div>
+      <div class="kucuk" style="margin-top:6px"><b>SD 1.5</b> ve <b>SDXL / Illustrious / Pony</b> LoRA'ları çalışır (Flux çalışmaz). Model kendisi seçilir. Dosyadan yüklemede sınır ~100 MB.</div>
       <div id="loraDurum" class="kucuk" style="margin-top:6px"></div>
       <div id="loraListe" style="margin-top:10px"></div>
     </div>
@@ -167,7 +168,16 @@
 
   const $ = id => document.getElementById(id);
   let TOKEN = "", sunucuUrl = "", aktifRun = null, dongu = null, gecmis = [], loralar = [], oncekiAcik = false;
-  const ADIMLAR = { turbo: [1, 4, 1], sd15: [2, 8, 4] };
+  const ADIMLAR = { turbo: [1, 4, 1], sd15: [2, 8, 4], sdxl: [2, 8, 4] };
+  const BOYUT_YAZI = {
+    turbo: ["Kare 512×512", "Dikey 512×768", "Yatay 768×512"],
+    sd15: ["Kare 512×512", "Dikey 512×768", "Yatay 768×512"],
+    sdxl: ["Kare 768×768", "Dikey 640×896", "Yatay 896×640"]
+  };
+  const TABAN_MODEL = { sd1: "sd15", sd2: "turbo", sdxl: "sdxl" };
+  const TABAN_YAZI = { sd1: "SD 1.5", sd2: "Turbo", sdxl: "SDXL" };
+  const MODEL_YAZI = { turbo: "Turbo", sd15: "SD 1.5", sdxl: "SDXL" };
+  let sdxlDurum = null;
 
   const depo = {
     al() { try { return sessionStorage.getItem("ceyoTok") || localStorage.getItem("ceyoTok") || ""; } catch { return ""; } },
@@ -238,7 +248,7 @@
     sec.innerHTML = '<option value="">Yok</option>';
     loralar.forEach(l => {
       const o = document.createElement("option");
-      o.value = l.ad; o.textContent = l.ad + (l.taban === "sd2" ? " (Turbo)" : " (SD 1.5)");
+      o.value = l.ad; o.textContent = l.ad + " (" + (TABAN_YAZI[l.taban] || "SD 1.5") + ")";
       sec.appendChild(o);
     });
     if (loralar.some(l => l.ad === eski)) sec.value = eski;
@@ -249,7 +259,7 @@
       const ad = document.createElement("div"); ad.className = "ad";
       ad.innerHTML = "<b></b><div class='kucuk'></div>";
       ad.querySelector("b").textContent = l.ad;
-      ad.querySelector(".kucuk").textContent = `${l.taban === "sd2" ? "Turbo" : "SD 1.5"} · ${l.mb} MB` + (l.tetik ? " · tetik: " + l.tetik : "");
+      ad.querySelector(".kucuk").textContent = `${TABAN_YAZI[l.taban] || "SD 1.5"} · ${l.mb} MB` + (l.tetik ? " · tetik: " + l.tetik : "");
       const tb = document.createElement("button"); tb.className = "ikincil"; tb.textContent = "Tetik";
       tb.onclick = async () => {
         const yeni = prompt("Tetik kelime(ler):", l.tetik || "");
@@ -273,14 +283,16 @@
     $("agirlikKutu").classList.toggle("gizli", !l);
     $("model").disabled = !!l;
     if (l) {
-      $("model").value = l.taban === "sd2" ? "turbo" : "sd15";
+      $("model").value = TABAN_MODEL[l.taban] || "sd15";
       $("tetikYazi").textContent = l.tetik ? "Tetik kelime otomatik eklenir: " + l.tetik : "Tetik kelime yok (gerekirse 'Tetik' ile ekle).";
     }
     modelDegisti();
   }
 
   function modelDegisti() {
-    const [mn, mx, vs] = ADIMLAR[$("model").value];
+    const m = $("model").value;
+    [...$("boyut").options].forEach((o, i) => { o.textContent = BOYUT_YAZI[m][i]; });
+    const [mn, mx, vs] = ADIMLAR[m];
     const a = $("adim");
     if (+a.min !== mn || +a.max !== mx) { a.min = mn; a.max = mx; a.value = vs; }
     $("adimYazi").textContent = a.value;
@@ -340,7 +352,9 @@
               const pd = await p.json();
               sunucuUrl = durum.url;
               const dk = Math.round((Date.now() - new Date(run.run_started_at || run.created_at)) / 60000);
-              durumGoster("acik", "Açık", `${pd.mesgul ? "Şu an çiziyor · " : ""}${dk} dk'dır açık (en fazla ~5,8 saat)`);
+              sdxlDurum = pd.sdxl || null;
+              const xl = sdxlDurum && sdxlDurum.durum !== "hazir" ? ` · SDXL: ${sdxlDurum.mesaj || sdxlDurum.durum}` : "";
+              durumGoster("acik", "Açık", `${pd.mesgul ? "Şu an çiziyor · " : ""}${dk} dk'dır açık (en fazla ~5,8 saat)${xl}`);
               return;
             }
           } catch {}
@@ -395,22 +409,30 @@
     $("cizBtn").disabled = true; $("cizYuk").classList.remove("gizli");
     const bas = Date.now();
     try {
-      const r = await fetch(sunucuUrl + "/ciz", {
+      const is = await sunucu("/ciz", {
         method: "POST",
-        headers: { "Authorization": "token " + TOKEN, "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           prompt, adim: +$("adim").value, boyut: $("boyut").value,
           model: $("model").value, lora: $("loraSec").value || null, agirlik: +$("agirlik").value,
           tohum: $("tohum").value.trim() || null, kalite: $("kalite").checked
         })
       });
-      const d = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(d.hata || ("Hata " + r.status));
+      let d = null;
+      for (let i = 0; i < 900 && !d; i++) {
+        await new Promise(r => setTimeout(r, 1000));
+        const c = await sunucu("/ciz/is/" + is.is);
+        if (c.durum === "bitti") d = c;
+        else if (c.durum === "hata") throw new Error(c.hata || "Çizilemedi");
+        else $("cizHata").innerHTML = `<span style="color:var(--soluk)">${c.durum === "ciziyor" ? "Çiziyor" : "Sırada"}... ${((Date.now() - bas) / 1000).toFixed(0)} sn</span>`;
+      }
+      if (!d) throw new Error("Çok uzun sürdü");
+      $("cizHata").textContent = "";
       const toplam = ((Date.now() - bas) / 1000).toFixed(1);
       $("sonucImg").src = d.resim;
       $("indir").href = d.resim;
       $("indir").download = "ceyo-" + d.tohum + ".jpg";
-      $("sonucBilgi").textContent = `${d.model === "sd15" ? "SD 1.5" : "Turbo"}${d.lora ? " + " + d.lora : ""} · ${d.boyut} · ${d.adim} adım · tohum ${d.tohum} · çizim ${d.sure} sn (toplam ${toplam} sn)`;
+      $("sonucBilgi").textContent = `${MODEL_YAZI[d.model] || d.model}${d.lora ? " + " + d.lora : ""} · ${d.boyut} · ${d.adim} adım · tohum ${d.tohum} · çizim ${d.sure} sn (toplam ${toplam} sn)`;
       $("sonuc").classList.remove("gizli");
       d.id = Date.now() + "_" + d.tohum;
       d.zaman = Date.now();
