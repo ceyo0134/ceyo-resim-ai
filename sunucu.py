@@ -615,9 +615,6 @@ def test(arg):
     for istek in istekler:
         try:
             d = ciz(istek)
-            os.makedirs("/tmp/test", exist_ok=True)
-            with open(f"/tmp/test/{len(os.listdir('/tmp/test'))}_{d['model']}.jpg", "wb") as f:
-                f.write(base64.b64decode(d["resim"].split(",", 1)[1]))
             print(f"Test {istek}: {d['model']} {d['adim']} adım {d['boyut']} = {d['sure']} sn", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"Test {istek}: HATA {e!r}", flush=True)

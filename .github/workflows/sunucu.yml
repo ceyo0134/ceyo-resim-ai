@@ -120,14 +120,6 @@ jobs:
           ~/venv/bin/python sunucu.py --test "${{ inputs.test_lora }}"
           free -g
 
-      - name: Deneme resimleri
-        if: inputs.test_lora != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: deneme-resimleri
-          path: /tmp/test
-          retention-days: 1
-
       - name: Tünel aracını indir
         if: inputs.test_lora == ''
         run: |
