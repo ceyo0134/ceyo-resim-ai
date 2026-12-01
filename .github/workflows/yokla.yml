@@ -5,10 +5,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          nproc; free -g
-          curl -s "https://huggingface.co/api/models/circlestone-labs/Anima/tree/main?recursive=true" | python3 -c "import json,sys;[print(f.get('path'),round((f.get('size') or 0)/1e9,2),'GB') for f in json.load(sys.stdin) if f.get('type')=='file']"
-          git clone -q --depth 1 https://github.com/comfyanonymous/ComfyUI /tmp/c
-          cd /tmp/c; git log -1 --format=%cd
-          grep -rn -i "anima" --include=*.py comfy/sd.py nodes.py comfy/supported_models.py comfy/model_detection.py comfy_extras/*.py | head -40
-          grep -n "CLIPType\.\|class CLIPType" comfy/sd.py | head -40
-          grep -n '"type": (\[' nodes.py | head
+          git clone -q --depth 1 https://github.com/comfyanonymous/ComfyUI /tmp/c; cd /tmp/c
+          echo "== sd.py 2140-2155"; sed -n 2135,2155p comfy/sd.py
+          echo "== CLIPType"; sed -n 1675,1718p comfy/sd.py | tr -s ' ' | tr '\n' ' '; echo
+          echo "== supported Anima"; sed -n 1165,1196p comfy/supported_models.py
+          echo "== CLIPLoader types"; grep -n -A3 'class CLIPLoader' nodes.py; grep -n '"type": (\[' nodes.py
+          echo "== latent"; grep -rn "class Anima\|Wan21\b" comfy/latent_formats.py | head; grep -rn "def INPUT_TYPES\|class EmptyLatentImage" nodes.py | sed -n 1,3p
+          sed -n "$(grep -n 'class EmptyLatentImage' nodes.py | cut -d: -f1),+25p" nodes.py
+          echo "== req"; cat requirements.txt
