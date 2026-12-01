@@ -364,23 +364,32 @@ def lora_kaydet(ad, yol, tetik="", kaynak=""):
     return bilgi
 
 
+import lora_kasa  # noqa: E402
+
+KASA_ANAHTAR = lora_kasa.anahtar()
+KASA_KILIT = threading.Lock()
+
+
 def release_yukle(ad):
+    """LoRA'yı repoya ŞİFRELİ yedekler (adı da gizli). Şifre yoksa yedeklemez."""
+    if not KASA_ANAHTAR:
+        return
     try:
-        if subprocess.run(["gh", "release", "view", "loralar"], capture_output=True).returncode != 0:
-            subprocess.run(["gh", "release", "create", "loralar", "--title", "LoRA'lar",
-                            "--notes", "Siteden eklenen LoRA'lar. Sunucu açılınca otomatik yüklenir."],
-                           check=True, capture_output=True)
-        subprocess.run(["gh", "release", "upload", "loralar", "--clobber",
-                        os.path.join(LORA_DIR, ad + ".safetensors"), os.path.join(LORA_DIR, ad + ".json")],
-                       check=True, capture_output=True)
-        print(f"LoRA repoya yedeklendi: {ad}", flush=True)
+        with KASA_KILIT:
+            lora_kasa.koy(ad, LORALAR.get(ad, {}), KASA_ANAHTAR)
+        print("Bir LoRA şifreli yedeklendi", flush=True)  # ad loglara yazılmaz (loglar herkese açık)
     except Exception as e:  # noqa: BLE001
-        print("LoRA yedeklenemedi:", ad, e, flush=True)
+        print("LoRA yedeklenemedi:", type(e).__name__, flush=True)
 
 
 def release_sil(ad):
-    for uzanti in (".safetensors", ".json"):
-        subprocess.run(["gh", "release", "delete-asset", "loralar", ad + uzanti, "-y"], capture_output=True)
+    if not KASA_ANAHTAR:
+        return
+    try:
+        with KASA_KILIT:
+            lora_kasa.kaldir(ad, KASA_ANAHTAR)
+    except Exception as e:  # noqa: BLE001
+        print("LoRA kasadan silinemedi:", type(e).__name__, flush=True)
 
 
 def loralari_oku():
@@ -396,7 +405,7 @@ def loralari_oku():
             t = taban_bul(yol)
             LORALAR[ad] = {"ad": ad, "taban": t if t in ("sd2", "sdxl", "anima") else "sd1", "tetik": tetik_bul(yol),
                            "mb": round(os.path.getsize(yol) / 1e6, 1), "kaynak": ""}
-    print(f"{len(LORALAR)} LoRA bulundu", flush=True)
+    print(f"{len(LORALAR)} LoRA bulundu", flush=True)  # sadece sayı, adlar loglanmaz
 
 
 def link_coz(url, civitai_anahtar=""):
@@ -692,7 +701,7 @@ class Isleyici(BaseHTTPRequestHandler):
             return self._json(200, {"hazir": True, "mesgul": KILIT.locked(), "simdi": simdi, "sira": sira,
                                     "modeller": ["turbo", "sd15", "sdxl", "anima"],
                                     "yuklu": list(pipes), "lora_sayisi": len(LORALAR), "sdxl": XL, "anima": ANIMA,
-                                    "vapid": VAPID_ACIK})
+                                    "vapid": VAPID_ACIK, "kasa": bool(KASA_ANAHTAR)})
         if not yetkili(self.headers.get("Authorization")):
             return self._json(401, {"hata": "Token geçersiz veya bu repoya yazma yetkisi yok"})
         if yol == "/lora/liste":

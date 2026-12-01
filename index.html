@@ -186,6 +186,7 @@
       <input id="loraDosya" type="file" accept=".safetensors" class="gizli">
       <div class="kucuk" style="margin-top:6px"><b>SD 1.5</b>, <b>SDXL / Illustrious / Pony</b> ve <b>Anima</b> LoRA'ları çalışır (Flux çalışmaz). Model kendisi seçilir. Dosyadan yükleme 1 GB'a kadar (parça parça gider).</div>
       <div id="loraDurum" class="kucuk" style="margin-top:6px"></div>
+      <div id="kasaUyari" class="kucuk gizli" style="margin-top:8px;color:var(--sari)">⚠️ LoRA şifresi (LORA_SIFRE) eklenmemiş: eklediğin LoRA'lar sadece sunucu açık kalana kadar durur, kapatınca silinir. Kimse göremez ama kalıcı da olmaz.</div>
       <div id="loraListe" style="margin-top:10px"></div>
     </div>
 
@@ -419,6 +420,7 @@
               sunucuUrl = durum.url;
               const dk = Math.round((Date.now() - new Date(run.run_started_at || run.created_at)) / 60000);
               sdxlDurum = pd.sdxl || null;
+              $("kasaUyari").classList.toggle("gizli", pd.kasa !== false);
               if ((pd.vapid && pd.vapid !== VAPID) || sunucuUrl !== durum.url) { VAPID = pd.vapid || ""; sunucuUrl = durum.url; bildirimHazirla(false); }
               let xl = sdxlDurum && sdxlDurum.durum !== "hazir" ? ` · SDXL: ${sdxlDurum.mesaj || sdxlDurum.durum}` : "";
               if (pd.anima && pd.anima.durum !== "hazir") xl += ` · Anima: ${pd.anima.mesaj || pd.anima.durum}`;

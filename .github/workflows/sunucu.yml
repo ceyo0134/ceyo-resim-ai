@@ -23,6 +23,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      LORA_SIFRE: ${{ secrets.LORA_SIFRE }}
       COMFY_SURUM: 3b9177116cf537d4b31b5d09662743767dc60fa6
     steps:
       - uses: actions/checkout@v4
@@ -121,20 +122,10 @@ jobs:
           path: model15
           key: model-sd15-lcm-v1
 
-      - name: LoRA'ları getir
-        run: |
-          mkdir -p loralar
-          gh release download loralar -D loralar --clobber 2>/dev/null || echo "Henüz LoRA yok"
-          # "gelen-lora" dalına konan LoRA'lar kütüphaneye (release) taşınır
-          if git fetch -q origin gelen-lora 2>/dev/null; then
-            for f in $(git ls-tree --name-only origin/gelen-lora | grep -E '\.(safetensors|json)$'); do
-              git show "origin/gelen-lora:$f" > "loralar/$f"
-              gh release view loralar >/dev/null 2>&1 || gh release create loralar --title "LoRA'lar" --notes "Siteden eklenen LoRA'lar."
-              gh release upload loralar "loralar/$f" --clobber
-            done
-            git push -q origin --delete gelen-lora || true
-          fi
-          ls -la loralar
+      - name: LoRA'ları getir (şifreli kasadan)
+        env:
+          LORA_SIFRE: ${{ secrets.LORA_SIFRE }}
+        run: ~/venv/bin/python lora_kasa.py indir
 
       - name: Takas alanı (RAM yetmezse)
         run: |
