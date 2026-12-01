@@ -424,7 +424,11 @@
               sunucuUrl = durum.url;
               const dk = Math.round((Date.now() - new Date(run.run_started_at || run.created_at)) / 60000);
               sdxlDurum = pd.sdxl || null;
-              $("kasaUyari").classList.toggle("gizli", pd.kasa !== false);
+              const kasaSorun = pd.kasa === false ? "⚠️ LoRA şifresi (LORA_SIFRE) eklenmemiş: yeni eklediğin LoRA'lar sunucu kapanınca kaybolur."
+                : pd.kasa_sifre_yanlis ? "⚠️ LORA_SIFRE kasayı açmıyor (şifre değişmiş olabilir). Eski şifreyi geri gir; hiçbir LoRA silinmedi."
+                : pd.yedeklenmedi ? `⚠️ ${pd.yedeklenmedi} LoRA repoya yedeklenemedi; sunucuyu kapatmadan önce tekrar yükle.` : "";
+              $("kasaUyari").textContent = kasaSorun;
+              $("kasaUyari").classList.toggle("gizli", !kasaSorun);
               if ((pd.vapid && pd.vapid !== VAPID) || sunucuUrl !== durum.url) { VAPID = pd.vapid || ""; sunucuUrl = durum.url; bildirimHazirla(false); }
               let xl = sdxlDurum && sdxlDurum.durum !== "hazir" ? ` · SDXL: ${sdxlDurum.mesaj || sdxlDurum.durum}` : "";
               if (pd.anima && pd.anima.durum !== "hazir") xl += ` · Anima: ${pd.anima.mesaj || pd.anima.durum}`;

@@ -370,16 +370,24 @@ KASA_ANAHTAR = lora_kasa.anahtar()
 KASA_KILIT = threading.Lock()
 
 
+KASA_DURUM = {"yedeklenmedi": 0}
+
+
 def release_yukle(ad):
-    """LoRA'yı repoya ŞİFRELİ yedekler (adı da gizli). Şifre yoksa yedeklemez."""
-    if not KASA_ANAHTAR:
+    """LoRA'yı repoya ŞİFRELİ yedekler (adı da gizli) ve doğrular. Olmazsa 3 kez daha dener."""
+    if not KASA_ANAHTAR or os.path.exists(os.path.join(LORA_DIR, ".sifre_yanlis")):
         return
-    try:
-        with KASA_KILIT:
-            lora_kasa.koy(ad, LORALAR.get(ad, {}), KASA_ANAHTAR)
-        print("Bir LoRA şifreli yedeklendi", flush=True)  # ad loglara yazılmaz (loglar herkese açık)
-    except Exception as e:  # noqa: BLE001
-        print("LoRA yedeklenemedi:", type(e).__name__, flush=True)
+    for deneme in range(4):
+        try:
+            with KASA_KILIT:
+                lora_kasa.koy(ad, LORALAR.get(ad, {}), KASA_ANAHTAR)
+                if lora_kasa.dogrula(ad, KASA_ANAHTAR):
+                    print("Bir LoRA şifreli yedeklendi ve doğrulandı", flush=True)  # ad loglanmaz
+                    return
+        except Exception as e:  # noqa: BLE001
+            print("LoRA yedekleme denemesi başarısız:", type(e).__name__, flush=True)
+        time.sleep(15 * (deneme + 1))
+    KASA_DURUM["yedeklenmedi"] += 1
 
 
 def release_sil(ad):
@@ -773,7 +781,9 @@ class Isleyici(BaseHTTPRequestHandler):
             return self._json(200, {"hazir": True, "mesgul": KILIT.locked(), "simdi": simdi, "sira": sira,
                                     "modeller": ["turbo", "sd15", "sdxl", "anima"],
                                     "yuklu": list(pipes), "lora_sayisi": len(LORALAR), "sdxl": XL, "anima": ANIMA,
-                                    "vapid": VAPID_ACIK, "kasa": bool(KASA_ANAHTAR), "ceviri": CEVIRI["durum"]})
+                                    "vapid": VAPID_ACIK, "kasa": bool(KASA_ANAHTAR), "ceviri": CEVIRI["durum"],
+                                    "kasa_sifre_yanlis": os.path.exists(os.path.join(LORA_DIR, ".sifre_yanlis")),
+                                    "yedeklenmedi": KASA_DURUM["yedeklenmedi"]})
         if not yetkili(self.headers.get("Authorization")):
             return self._json(401, {"hata": "Token geçersiz veya bu repoya yazma yetkisi yok"})
         if yol == "/lora/liste":
