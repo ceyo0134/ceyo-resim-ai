@@ -64,7 +64,8 @@ DT = torch.bfloat16 if (bf16_var() and os.environ.get("FP32") != "1") else torch
 YB = DT == torch.bfloat16
 # Bellekte tahmini yer (GB). Bütçe aşılırsa eski model bellekten atılır.
 # SDXL her zaman bf16 (32 bit'te ~14 GB tutar, sığmaz).
-BOYUT_GB = {"turbo": 2.9 if YB else 5.4, "sd15": 3.6 if YB else 6.0, "sdxl": 7.3, "anima": 7.0 if YB else 11.0}
+BOYUT_GB = {"turbo": 2.9 if YB else 5.4, "sd15": 3.6 if YB else 6.0, "sdxl": 7.3 if YB else 13.0,
+            "anima": 7.0 if YB else 11.0}
 COMFY = "http://127.0.0.1:8188"
 COMFY_CIKTI = os.environ.get("COMFY_CIKTI", "/tmp/comfy_cikti")
 BUTCE = ram_gb() - 1.5
@@ -99,7 +100,8 @@ def yukle(tur):
         p.unload_lora_weights()
         hizli = "model/taesd"
     else:
-        p = StableDiffusionXLPipeline.from_pretrained("model_xl/ill", torch_dtype=torch.bfloat16)
+        # bf16 destekli işlemcide bf16; değilse 32 bit (bf16 taklidi 10 kat yavaş)
+        p = StableDiffusionXLPipeline.from_pretrained("model_xl/ill", torch_dtype=DT)
         p.scheduler = LCMScheduler.from_config(p.scheduler.config)
         p.load_lora_weights("model_xl/dmd2", weight_name="dmd2_sdxl_4step_lora_fp16.safetensors", adapter_name="dmd2")
         p.fuse_lora(lora_scale=1.0)
@@ -125,6 +127,20 @@ def comfy_istek(yol, veri=None, zaman=30):
         return govde
 
 
+def comfy_yeniden():
+    """ComfyUI'yi kapatıp yeniden açar: belleği kesin boşaltmanın yolu."""
+    subprocess.run(["pkill", "-f", "ComfyUI/main.py"], capture_output=True)
+    subprocess.run(["pkill", "-f", "main.py --cpu"], capture_output=True)
+    time.sleep(2)
+    subprocess.run(["bash", "comfy_baslat.sh"], capture_output=True)
+    for _ in range(60):
+        try:
+            comfy_istek("/system_stats", zaman=5)
+            return
+        except Exception:  # noqa: BLE001
+            time.sleep(2)
+
+
 def pipe_al(tur):
     """KILIT içindeyken çağrılır."""
     if tur not in pipes:
@@ -136,10 +152,7 @@ def pipe_al(tur):
             atilan = next(iter(pipes))
             del pipes[atilan]
             if atilan == "anima":
-                try:
-                    comfy_istek("/free", {"unload_models": True, "free_memory": True})
-                except Exception:  # noqa: BLE001
-                    pass
+                comfy_yeniden()
             gc.collect()
             print(f"Bellek için bırakıldı: {atilan}", flush=True)
         pipes[tur] = "comfy" if tur == "anima" else yukle(tur)
@@ -168,7 +181,7 @@ def anima_hazirla():
     ANIMA.update(durum="yok", mesaj="ComfyUI açılamadı")
 
 
-def anima_ciz(prompt, adim, w, h, tohum, lora, agirlik):
+def anima_ciz(prompt, adim, w, h, tohum, lora, agirlik, is_id=None):
     """ComfyUI'ye iş gönderir, resmi alır, ComfyUI'nin diske yazdığı kopyayı hemen siler."""
     model = ["1", 0]
     wf = {
@@ -193,8 +206,11 @@ def anima_ciz(prompt, adim, w, h, tohum, lora, agirlik):
     except urllib.error.HTTPError as e:
         print("ComfyUI reddetti:", e.read()[:500], flush=True)
         raise ValueError("Anima isteği reddedildi") from e
-    for _ in range(1800):
+    for _ in range(900):  # en fazla 15 dk
         time.sleep(1)
+        if is_id in IPTAL:
+            comfy_istek("/interrupt", {})
+            raise Iptal()
         gecmis = comfy_istek("/history/" + pid).get(pid)
         if not gecmis:
             continue
@@ -215,7 +231,11 @@ def anima_ciz(prompt, adim, w, h, tohum, lora, agirlik):
                 pass
             from PIL import Image
             return Image.open(io.BytesIO(veri)).convert("RGB")
-    raise ValueError("Anima çok uzun sürdü")
+    try:
+        comfy_istek("/interrupt", {})
+    except Exception:  # noqa: BLE001
+        pass
+    raise ValueError("Anima 15 dakikada bitiremedi, iptal edildi. Daha küçük boyut ya da az adım dene.")
 
 
 def xl_hazirla():
@@ -448,7 +468,7 @@ def lora_sil(ad):
 
 
 # ---------------------------------------------------------------- çizim
-def ciz(istek, basladi=None):
+def ciz(istek, basladi=None, is_id=None):
     prompt = str(istek.get("prompt", "")).strip()[:600]
     if not prompt:
         raise ValueError("Bir şey yaz")
@@ -479,12 +499,25 @@ def ciz(istek, basladi=None):
     kalite = bool(istek.get("kalite", False))
 
     with KILIT:
+        if is_id in IPTAL:
+            IPTAL.discard(is_id)
+            raise Iptal()
         if basladi:
             basladi()
+        SIMDI.update(model=tur, bas=time.time(), is_id=is_id)
+        try:
+            return _ciz_kilitli(tur, prompt, adim, w, h, tohum, lora, bilgi, agirlik, kalite, is_id)
+        finally:
+            SIMDI.clear()
+            IPTAL.discard(is_id)
+
+
+def _ciz_kilitli(tur, prompt, adim, w, h, tohum, lora, bilgi, agirlik, kalite, is_id):
+    if True:
         t = time.time()
         p = pipe_al(tur)
         if tur == "anima":
-            img = anima_ciz(prompt, adim, w, h, tohum, lora if bilgi else None, agirlik)
+            img = anima_ciz(prompt, adim, w, h, tohum, lora if bilgi else None, agirlik, is_id)
             sure = time.time() - t
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=92)
@@ -515,8 +548,13 @@ def ciz(istek, basladi=None):
             p.disable_lora()
         p.vae = p._vae_tam if kalite else p._vae_hizli
         g = torch.Generator("cpu").manual_seed(tohum)
+        def adim_sonu(_p, _i, _t, kw):
+            if is_id in IPTAL:
+                raise Iptal()
+            return kw
+
         img = p(prompt=prompt, num_inference_steps=adim, guidance_scale=REHBER[tur],
-                width=w, height=h, generator=g).images[0]
+                width=w, height=h, generator=g, callback_on_step_end=adim_sonu).images[0]
         sure = time.time() - t
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=92)
@@ -528,13 +566,22 @@ def ciz(istek, basladi=None):
 
 
 CIZIMLER = {}  # iş id -> durum/sonuç (resim teslim edilince silinir)
+IPTAL = set()  # iptal edilen işler
+SIMDI = {}  # şu an çizilen: model, başlangıç
+
+
+class Iptal(Exception):
+    pass
 
 
 def ciz_is(is_id, istek):
     try:
         CIZIMLER[is_id]["durum"] = "sirada"
-        sonuc = ciz(istek, lambda: CIZIMLER.get(is_id, {}).update(durum="ciziyor"))
+        sonuc = ciz(istek, lambda: CIZIMLER.get(is_id, {}).update(durum="ciziyor"), is_id)
         CIZIMLER[is_id] = {"durum": "bitti", **sonuc}
+    except Iptal:
+        CIZIMLER.pop(is_id, None)
+        print("Çizim iptal edildi", flush=True)
     except ValueError as e:
         CIZIMLER[is_id] = {"durum": "hata", "hata": str(e), "zaman": time.time()}
     except Exception as e:  # noqa: BLE001
@@ -601,7 +648,10 @@ class Isleyici(BaseHTTPRequestHandler):
     def do_GET(self):
         yol = urllib.parse.urlparse(self.path).path
         if yol == "/durum":
-            return self._json(200, {"hazir": True, "mesgul": KILIT.locked(), "modeller": ["turbo", "sd15", "sdxl", "anima"],
+            simdi = {"model": SIMDI["model"], "sn": round(time.time() - SIMDI["bas"])} if SIMDI else None
+            sira = sum(1 for v in CIZIMLER.values() if v.get("durum") == "sirada")
+            return self._json(200, {"hazir": True, "mesgul": KILIT.locked(), "simdi": simdi, "sira": sira,
+                                    "modeller": ["turbo", "sd15", "sdxl", "anima"],
                                     "yuklu": list(pipes), "lora_sayisi": len(LORALAR), "sdxl": XL, "anima": ANIMA})
         if not yetkili(self.headers.get("Authorization")):
             return self._json(401, {"hata": "Token geçersiz veya bu repoya yazma yetkisi yok"})
@@ -614,7 +664,10 @@ class Isleyici(BaseHTTPRequestHandler):
                 return self._json(404, {"durum": "yok", "hata": "Çizim bulunamadı"})
             if d["durum"] in ("bitti", "hata"):
                 CIZIMLER.pop(is_id, None)  # resim teslim edildi, sunucuda tutulmaz
-            return self._json(200, d)
+            cevap = dict(d)
+            if d["durum"] == "sirada":
+                cevap["simdi"] = {"model": SIMDI["model"], "sn": round(time.time() - SIMDI["bas"])} if SIMDI else None
+            return self._json(200, cevap)
         if yol.startswith("/lora/is/"):
             return self._json(200, ISLER.get(yol.rsplit("/", 1)[-1], {"durum": "yok", "mesaj": "İş bulunamadı"}))
         self._json(404, {"hata": "yok"})
@@ -632,6 +685,13 @@ class Isleyici(BaseHTTPRequestHandler):
                 CIZIMLER[is_id] = {"durum": "sirada", "zaman": time.time()}
                 threading.Thread(target=ciz_is, args=(is_id, istek), daemon=True).start()
                 return self._json(200, {"is": is_id})
+            if yol == "/ciz/iptal":
+                is_id = str(self._govde_json().get("is", ""))
+                if is_id in CIZIMLER:
+                    IPTAL.add(is_id)
+                    if CIZIMLER[is_id].get("durum") == "sirada":
+                        CIZIMLER.pop(is_id, None)
+                return self._json(200, {"tamam": True})
             if yol == "/lora/ekle":
                 d = self._govde_json()
                 if not str(d.get("url", "")).startswith("http"):

@@ -113,7 +113,10 @@
           <label class="kutu" style="margin:0"><input id="kalite" type="checkbox"> Yüksek kalite (yavaş)</label>
         </div>
       </div>
-      <button id="cizBtn" style="width:100%;margin-top:12px" disabled>Çiz</button>
+      <div class="satir" style="margin-top:12px">
+        <button id="cizBtn" disabled>Çiz</button>
+        <button id="iptalBtn" class="kirmizi gizli" style="flex:0 0 auto">İptal</button>
+      </div>
       <div id="cizYuk" class="yukleniyor gizli"></div>
       <div id="cizHata" class="hata"></div>
     </div>
@@ -179,7 +182,7 @@
   const TABAN_MODEL = { sd1: "sd15", sd2: "turbo", sdxl: "sdxl", anima: "anima" };
   const TABAN_YAZI = { sd1: "SD 1.5", sd2: "Turbo", sdxl: "SDXL", anima: "Anima" };
   const MODEL_YAZI = { turbo: "Turbo", sd15: "SD 1.5", sdxl: "SDXL", anima: "Anima" };
-  let sdxlDurum = null;
+  let sdxlDurum = null, aktifIs = null;
 
   const depo = {
     al() { try { return sessionStorage.getItem("ceyoTok") || localStorage.getItem("ceyoTok") || ""; } catch { return ""; } },
@@ -422,14 +425,27 @@
         })
       });
       let d = null;
-      for (let i = 0; i < 900 && !d; i++) {
+      aktifIs = is.is;
+      $("iptalBtn").classList.remove("gizli");
+      for (let i = 0; i < 2400 && !d && aktifIs; i++) {
         await new Promise(r => setTimeout(r, 1000));
+        if (!aktifIs) break;
         const c = await sunucu("/ciz/is/" + is.is);
         if (c.durum === "bitti") d = c;
         else if (c.durum === "hata") throw new Error(c.hata || "Çizilemedi");
-        else $("cizHata").innerHTML = `<span style="color:var(--soluk)">${c.durum === "ciziyor" ? "Çiziyor" : "Sırada"}... ${((Date.now() - bas) / 1000).toFixed(0)} sn</span>`;
+        else if (c.durum === "yok") throw new Error("Çizim iptal edildi ya da sunucu yeniden başladı");
+        else {
+          const sn = ((Date.now() - bas) / 1000).toFixed(0);
+          let yazi = c.durum === "ciziyor" ? `Çiziyor... ${sn} sn` : `Sırada... ${sn} sn`;
+          if (c.durum === "sirada" && c.simdi) yazi += ` (şu an ${MODEL_YAZI[c.simdi.model] || c.simdi.model} çiziliyor, ${c.simdi.sn} sn'dir)`;
+          $("cizHata").innerHTML = `<span style="color:var(--soluk)">${yazi}</span>`;
+        }
       }
-      if (!d) throw new Error("Çok uzun sürdü");
+      if (!d) {
+        if (!aktifIs) throw new Error("İptal edildi");
+        await sunucu("/ciz/iptal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is: is.is }) }).catch(() => {});
+        throw new Error("Çok uzun sürdü, iptal edildi");
+      }
       $("cizHata").textContent = "";
       const toplam = ((Date.now() - bas) / 1000).toFixed(1);
       $("sonucImg").src = d.resim;
@@ -446,6 +462,8 @@
       $("cizHata").textContent = e.message || "Çizilemedi.";
       durumKontrol();
     } finally {
+      aktifIs = null;
+      $("iptalBtn").classList.add("gizli");
       $("cizBtn").disabled = !sunucuUrl; $("cizYuk").classList.add("gizli");
     }
   }
@@ -503,6 +521,11 @@
   $("adim").oninput = () => { $("adimYazi").textContent = $("adim").value; };
   $("model").onchange = modelDegisti;
   $("galeriSilBtn").onclick = galeriSil;
+  $("iptalBtn").onclick = async () => {
+    const id = aktifIs; if (!id) return;
+    aktifIs = null;
+    try { await sunucu("/ciz/iptal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is: id }) }); } catch {}
+  };
   $("loraSec").onchange = loraSecildi;
   $("agirlik").oninput = () => { $("agirlikYazi").textContent = $("agirlik").value; };
   $("loraEkleBtn").onclick = loraEkle;
