@@ -127,7 +127,10 @@ def indir():
     os.makedirs(LORA_DIR, exist_ok=True)
     key = anahtar()
     if not key:
-        print("LORA_SIFRE yok: LoRA'lar bu açılışta kalıcı saklanmayacak.")
+        print("LORA_SIFRE yok: yeni LoRA'lar kalıcı saklanmayacak.")
+        # Eski şifresiz release (zaten açık) varsa en azından bu açılışta kullanılsın
+        if _gh("release", "view", "loralar").returncode == 0:
+            _gh("release", "download", "loralar", "-D", LORA_DIR, "--clobber")
         return
     # Eski şifresiz release varsa: şifreleyip kasaya taşı, sonra sil
     if _gh("release", "view", "loralar").returncode == 0:
