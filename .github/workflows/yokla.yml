@@ -1,0 +1,14 @@
+name: yokla
+on: workflow_dispatch
+jobs:
+  y:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          nproc; free -g
+          curl -s "https://huggingface.co/api/models/circlestone-labs/Anima/tree/main?recursive=true" | python3 -c "import json,sys;[print(f.get('path'),round((f.get('size') or 0)/1e9,2),'GB') for f in json.load(sys.stdin) if f.get('type')=='file']"
+          git clone -q --depth 1 https://github.com/comfyanonymous/ComfyUI /tmp/c
+          cd /tmp/c; git log -1 --format=%cd
+          grep -rn -i "anima" --include=*.py comfy/sd.py nodes.py comfy/supported_models.py comfy/model_detection.py comfy_extras/*.py | head -40
+          grep -n "CLIPType\.\|class CLIPType" comfy/sd.py | head -40
+          grep -n '"type": (\[' nodes.py | head
