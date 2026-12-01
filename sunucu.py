@@ -535,11 +535,19 @@ def ciz(istek, basladi=None, is_id=None):
     w, h = BOYUTLAR[tur].get(istek.get("boyut", "kare"), BOYUTLAR[tur]["kare"])
     tohum = istek.get("tohum")
     tohum = int(tohum) if str(tohum).lstrip("-").isdigit() else random.randint(0, 2**31 - 1)
+    ozgun = prompt
+    cevrilen = cevir(prompt) if istek.get("cevir", True) else prompt
+    prompt = cevrilen
+    if istek.get("kalite_etiket", True) and KALITE_ON.get(tur):
+        on = KALITE_ON[tur]
+        if on.split(",")[0].lower() not in prompt.lower():
+            prompt = on + ", " + prompt
     if bilgi and bilgi.get("tetik"):
         ilk = bilgi["tetik"].split(",")[0].strip()
         if ilk and ilk.lower() not in prompt.lower():
             prompt = bilgi["tetik"] + ", " + prompt
     kalite = bool(istek.get("kalite", False))
+    ek = {"ozgun": ozgun, "cevrilen": cevrilen if cevrilen != ozgun else ""}
 
     with KILIT:
         if is_id in IPTAL:
@@ -549,7 +557,7 @@ def ciz(istek, basladi=None, is_id=None):
             basladi()
         SIMDI.update(model=tur, bas=time.time(), is_id=is_id)
         try:
-            return _ciz_kilitli(tur, prompt, adim, w, h, tohum, lora, bilgi, agirlik, kalite, is_id)
+            return {**_ciz_kilitli(tur, prompt, adim, w, h, tohum, lora, bilgi, agirlik, kalite, is_id), **ek}
         finally:
             SIMDI.clear()
             IPTAL.discard(is_id)
@@ -640,6 +648,70 @@ def ciz_is(is_id, istek):
         CIZIMLER.pop(k, None)
 
 
+# ---------------------------------------------------------------- çeviri (Türkçe -> İngilizce)
+# Resim modelleri sadece İngilizce anlıyor. Türkçe yazılınca küçük bir çeviri modeli
+# (Helsinki-NLP opus-mt-tr-en, ~300 MB, işlemcide <1 sn) İngilizceye çevirir.
+CEVIRI = {"durum": "bekliyor"}
+_CEV = {}
+CEV_KILIT = threading.Lock()
+TR_HARF = set("çğıöşüÇĞİÖŞÜ")
+TR_KELIME = set("""bir ve ile bu şu o ama gibi için çok daha en kız kızı erkek adam kadın çocuk kedi köpek kuş at
+ev araba deniz orman dağ gökyüzü gece gündüz güneş ay yıldız kırmızı mavi yeşil sarı siyah beyaz mor turuncu pembe
+saçlı saç göz gözlü elbise giyen giymiş tutan oturan duran koşan uçan gülen gülümseyen yüz şapka okul üniforma
+güzel sevimli büyük küçük uzun kısa yaşlı genç önünde arkasında içinde üstünde yanında altında manzara resim
+çiz çizim yap olan olsun anime gerçekçi tarzında tarzı""".split())
+
+
+def turkce_mi(metin):
+    if any(c in TR_HARF for c in metin):
+        return True
+    kelimeler = re.findall(r"[a-zA-Z]+", metin.lower())
+    return sum(1 for k in kelimeler if k in TR_KELIME) >= 2
+
+
+def ceviri_hazirla():
+    try:
+        from transformers import MarianMTModel, MarianTokenizer
+        if not os.path.isfile("model_ceviri/config.json"):
+            from huggingface_hub import snapshot_download
+            snapshot_download("Helsinki-NLP/opus-mt-tr-en", local_dir="model_ceviri",
+                              allow_patterns=["*.json", "*.spm", "*.txt", "pytorch_model.bin"])
+        _CEV["tok"] = MarianTokenizer.from_pretrained("model_ceviri")
+        _CEV["model"] = MarianMTModel.from_pretrained("model_ceviri").eval()
+        CEVIRI["durum"] = "hazir"
+        print("Çeviri hazır", flush=True)
+    except Exception as e:  # noqa: BLE001
+        CEVIRI["durum"] = "yok"
+        print("Çeviri yüklenemedi:", type(e).__name__, str(e)[:150], flush=True)
+
+
+def cevir(metin):
+    """Türkçeyse İngilizceye çevirir; değilse olduğu gibi döner."""
+    if CEVIRI["durum"] != "hazir" or not turkce_mi(metin):
+        return metin
+    with CEV_KILIT, torch.no_grad():
+        tok, model = _CEV["tok"], _CEV["model"]
+        # Virgüllü etiket listelerini parça parça çevir (etiket yapısı korunur)
+        parcalar = [p.strip() for p in metin.split(",") if p.strip()] if metin.count(",") >= 2 else [metin]
+        sonuc = []
+        for p in parcalar:
+            if not turkce_mi(p) and len(parcalar) > 1:
+                sonuc.append(p)
+                continue
+            girdi = tok([p], return_tensors="pt", truncation=True, max_length=200)
+            cikti = model.generate(**girdi, max_new_tokens=200, num_beams=2)
+            sonuc.append(tok.decode(cikti[0], skip_special_tokens=True).strip().rstrip("."))
+        return ", ".join(sonuc)
+
+
+KALITE_ON = {
+    "sdxl": "masterpiece, best quality, amazing quality, very aesthetic, absurdres",
+    "anima": "masterpiece, best quality",
+    "sd15": "high quality, detailed",
+    "turbo": "",
+}
+
+
 # ---------------------------------------------------------------- yetki
 _onayli = {}
 
@@ -701,7 +773,7 @@ class Isleyici(BaseHTTPRequestHandler):
             return self._json(200, {"hazir": True, "mesgul": KILIT.locked(), "simdi": simdi, "sira": sira,
                                     "modeller": ["turbo", "sd15", "sdxl", "anima"],
                                     "yuklu": list(pipes), "lora_sayisi": len(LORALAR), "sdxl": XL, "anima": ANIMA,
-                                    "vapid": VAPID_ACIK, "kasa": bool(KASA_ANAHTAR)})
+                                    "vapid": VAPID_ACIK, "kasa": bool(KASA_ANAHTAR), "ceviri": CEVIRI["durum"]})
         if not yetkili(self.headers.get("Authorization")):
             return self._json(401, {"hata": "Token geçersiz veya bu repoya yazma yetkisi yok"})
         if yol == "/lora/liste":
@@ -853,6 +925,7 @@ def baslangic():
     loralari_oku()
     threading.Thread(target=xl_hazirla, daemon=True).start()
     threading.Thread(target=anima_hazirla, daemon=True).start()
+    threading.Thread(target=ceviri_hazirla, daemon=True).start()
     with KILIT:
         p = pipe_al("turbo")
         t = time.time()
@@ -868,8 +941,16 @@ def test(arg):
             break
         time.sleep(3)
     print("SDXL:", XL, "ANIMA:", ANIMA, flush=True)
+    for _ in range(60):
+        if CEVIRI["durum"] != "bekliyor":
+            break
+        time.sleep(2)
+    for t in ("kırmızı saçlı gülümseyen bir kız, okul üniforması", "1girl, red hair, smile",
+              "denizin kenarında oturan siyah bir kedi, gün batımı", "kız, mavi saç, gülümseme, beyaz elbise"):
+        print("ÇEVİRİ:", t, "->", cevir(t), flush=True)
     istekler = [{"prompt": "a red car"}]
-    if ANIMA["durum"] == "hazir":
+    istekler.append({"prompt": "kırmızı saçlı gülümseyen bir kız", "model": "sdxl"})
+    if ANIMA["durum"] == "hazir" and os.environ.get("TEST_ANIMA") == "1":
         istekler += [{"prompt": "1girl, red hair, smile, school uniform", "model": "anima"},
                      {"prompt": "1girl, blue hair, smile", "model": "anima"},
                      {"prompt": "1girl, blue hair, smile", "model": "anima", "adim": 4}]
@@ -884,6 +965,7 @@ def test(arg):
         try:
             d = ciz(istek)
             print(f"Test {istek}: {d['model']} {d['adim']} adım {d['boyut']} = {d['sure']} sn", flush=True)
+            print("   son prompt:", d["prompt"], flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"Test {istek}: HATA {e!r}", flush=True)
     if "test_lora" in LORALAR:

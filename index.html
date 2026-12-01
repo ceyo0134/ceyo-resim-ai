@@ -158,8 +158,12 @@
           <label>Tohum (boş = rastgele)</label>
           <input id="tohum" inputmode="numeric" placeholder="rastgele">
         </div>
-        <div style="display:flex;align-items:end">
+        <div style="display:flex;flex-direction:column;justify-content:end;gap:6px">
           <label class="kutu" style="margin:0"><input id="kalite" type="checkbox"> Yüksek kalite (yavaş)</label>
+        </div>
+        <div style="grid-column:1 / -1;display:flex;gap:14px;flex-wrap:wrap">
+          <label class="kutu" style="margin:0"><input id="cevir" type="checkbox" checked> Türkçeyi İngilizceye çevir</label>
+          <label class="kutu" style="margin:0"><input id="kaliteEtiket" type="checkbox" checked> Kalite etiketleri ekle</label>
         </div>
       </div>
       <button id="cizBtn" style="width:100%;margin-top:12px" disabled>Çiz</button>
@@ -517,7 +521,8 @@
         body: JSON.stringify({
           prompt, adim: +$("adim").value, boyut: $("boyut").value,
           model: $("model").value, lora: $("loraSec").value || null, agirlik: +$("agirlik").value,
-          tohum: $("tohum").value.trim() || null, kalite: $("kalite").checked
+          tohum: $("tohum").value.trim() || null, kalite: $("kalite").checked,
+          cevir: $("cevir").checked, kalite_etiket: $("kaliteEtiket").checked
         })
       });
       const b = { is: is.is, url: sunucuUrl, bas: Date.now(), prompt };
@@ -577,7 +582,8 @@
     $("sonucImg").src = d.resim;
     $("indir").href = d.resim;
     $("indir").download = "ceyo-" + d.tohum + ".jpg";
-    $("sonucBilgi").textContent = `${MODEL_YAZI[d.model] || d.model}${d.lora ? " + " + d.lora : ""} · ${d.boyut} · ${d.adim} adım · tohum ${d.tohum} · çizim ${d.sure} sn (toplam ${toplam} sn) · kütüphaneye kaydedildi`;
+    $("sonucBilgi").textContent = `${MODEL_YAZI[d.model] || d.model}${d.lora ? " + " + d.lora : ""} · ${d.boyut} · ${d.adim} adım · tohum ${d.tohum} · çizim ${d.sure} sn (toplam ${toplam} sn) · kütüphaneye kaydedildi` + (d.cevrilen ? `\nÇevrilen: ${d.cevrilen}` : "");
+    $("sonucBilgi").style.whiteSpace = "pre-wrap";
     $("sonuc").classList.remove("gizli");
     if (document.hidden) document.title = "✅ Resim hazır - Ceyo Resim AI";
     try { navigator.vibrate && navigator.vibrate(150); } catch {}
@@ -733,7 +739,7 @@
     $("bakisImg").src = d.resim;
     $("bakisIndir").href = d.resim; $("bakisIndir").download = "ceyo-" + d.tohum + ".jpg";
     const tarih = d.zaman ? new Date(d.zaman).toLocaleString("tr-TR") : "";
-    $("bakisBilgi").textContent = `${d.prompt || ""}\n${MODEL_YAZI[d.model] || d.model || ""}${d.lora ? " + " + d.lora : ""} · ${d.boyut || ""} · ${d.adim || "?"} adım · tohum ${d.tohum} · ${tarih}`;
+    $("bakisBilgi").textContent = `${d.ozgun || d.prompt || ""}${d.cevrilen ? "\n→ " + d.cevrilen : ""}\n${MODEL_YAZI[d.model] || d.model || ""}${d.lora ? " + " + d.lora : ""} · ${d.boyut || ""} · ${d.adim || "?"} adım · tohum ${d.tohum} · ${tarih}`;
     $("bakisBilgi").style.whiteSpace = "pre-wrap";
     $("bakis").classList.remove("gizli");
   }
@@ -763,7 +769,7 @@
   $("bakisTohum").onclick = () => {
     if (!bakilan) return;
     $("tohum").value = bakilan.tohum;
-    if (bakilan.prompt) $("prompt").value = bakilan.prompt;
+    if (bakilan.ozgun || bakilan.prompt) $("prompt").value = bakilan.ozgun || bakilan.prompt;
     $("bakis").classList.add("gizli"); kutuphaneKapat(); window.scrollTo({ top: 0, behavior: "smooth" });
   };
   $("bildirimBtn").onclick = () => bildirimHazirla(true);
