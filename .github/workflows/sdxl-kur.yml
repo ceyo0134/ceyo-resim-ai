@@ -1,0 +1,47 @@
+name: sdxl-kur
+# Bir kez çalışır: Illustrious-XL'i indirir, bf16'ya çevirir, repoya "model-sdxl" release'i olarak koyar.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  kur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Disk aç
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h / | tail -1
+      - uses: actions/setup-python@v5
+        id: py
+        with:
+          python-version: "3.11"
+      - name: Paket önbelleği
+        id: venv
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/venv
+          key: venv-${{ runner.os }}-${{ steps.py.outputs.python-version }}-${{ hashFiles('requirements.txt') }}
+      - name: Paketleri kur
+        if: steps.venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv ~/venv
+          ~/venv/bin/pip install -q --upgrade pip
+          ~/venv/bin/pip install -q torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          ~/venv/bin/pip install -q -r requirements.txt
+      - name: İndir ve çevir
+        run: ~/venv/bin/python model_indir.py sdxl && du -sh model_xl/* && df -h / | tail -1
+      - name: Repoya koy
+        run: |
+          gh release delete model-sdxl -y --cleanup-tag 2>/dev/null || true
+          tar -c model_xl | split -b 1900M - /tmp/model.tar.part
+          ls -la /tmp/model.tar.part*
+          gh release create model-sdxl /tmp/model.tar.part* --title "Model: SDXL (Illustrious-XL v0.1 bf16 + DMD2)" --notes "Sunucu bu dosyaları otomatik kullanır. Silme."
