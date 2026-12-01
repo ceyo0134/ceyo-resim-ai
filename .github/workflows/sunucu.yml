@@ -26,6 +26,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Disk aç (arka planda)
+        run: nohup sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost > /dev/null 2>&1 &
+
       - uses: actions/setup-python@v5
         id: py
         with:
@@ -92,11 +95,30 @@ jobs:
       - name: LoRA'ları getir
         run: |
           mkdir -p loralar
-          gh release download loralar -D loralar --clobber 2>/dev/null && ls -la loralar || echo "Henüz LoRA yok"
+          gh release download loralar -D loralar --clobber 2>/dev/null || echo "Henüz LoRA yok"
+          # "gelen-lora" dalına konan LoRA'lar kütüphaneye (release) taşınır
+          if git fetch -q origin gelen-lora 2>/dev/null; then
+            for f in $(git ls-tree --name-only origin/gelen-lora | grep -E '\.(safetensors|json)$'); do
+              git show "origin/gelen-lora:$f" > "loralar/$f"
+              gh release view loralar >/dev/null 2>&1 || gh release create loralar --title "LoRA'lar" --notes "Siteden eklenen LoRA'lar."
+              gh release upload loralar "loralar/$f" --clobber
+            done
+          fi
+          ls -la loralar
 
       - name: Deneme
         if: inputs.test_lora != ''
-        run: ~/venv/bin/python sunucu.py --test "${{ inputs.test_lora }}"
+        run: |
+          ~/venv/bin/python sunucu.py --test "${{ inputs.test_lora }}"
+          free -g
+
+      - name: Deneme resimleri
+        if: inputs.test_lora != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: deneme-resimleri
+          path: /tmp/test
+          retention-days: 1
 
       - name: Tünel aracını indir
         if: inputs.test_lora == ''

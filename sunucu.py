@@ -3,6 +3,8 @@
 Modeller:
   turbo : SD-Turbo (SD 2.1 tabanlı), 1-4 adım, çok hızlı. SD 2.x LoRA'ları buna takılır.
   sd15  : SD 1.5 + LCM-LoRA, 2-8 adım. SD 1.5 LoRA'ları buna takılır.
+  sdxl  : Illustrious-XL v0.1 + DMD2, 2-8 adım, yavaş. SDXL/Illustrious/Pony LoRA'ları buna takılır.
+          Sunucu açılınca arka planda repodan indirilir.
 
 Giriş: İstek GitHub token'ı ile gelir; token bu repoya yazma (push) yetkisine sahipse
 kabul edilir. Token kaydedilmez, sadece hash'i 10 dk bellekte tutulur.
@@ -29,7 +31,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import torch
-from diffusers import AutoencoderTiny, AutoPipelineForText2Image, LCMScheduler
+from diffusers import AutoencoderTiny, AutoPipelineForText2Image, LCMScheduler, StableDiffusionXLPipeline
 from safetensors import safe_open
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "ceyo0134/ceyo-resim-ai")
@@ -47,31 +49,58 @@ def ram_gb():
         return 16
 
 
-# 12 GB'tan az RAM varsa aynı anda tek model bellekte tutulur.
-TEK_MODEL = ram_gb() < 12
-print(f"RAM: {ram_gb():.1f} GB, tek model modu: {TEK_MODEL}", flush=True)
+def bf16_var():
+    try:
+        with open("/proc/cpuinfo") as f:
+            return "avx512_bf16" in f.read() or "amx_bf16" in open("/proc/cpuinfo").read()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+# İşlemci bf16 destekliyorsa modeller bf16 çalışır: yarı bellek, daha hızlı.
+DT = torch.bfloat16 if (bf16_var() and os.environ.get("FP32") != "1") else torch.float32
+YB = DT == torch.bfloat16
+# Bellekte tahmini yer (GB). Bütçe aşılırsa eski model bellekten atılır.
+BOYUT_GB = {"turbo": 2.9 if YB else 5.4, "sd15": 3.6 if YB else 6.0, "sdxl": 7.3 if YB else 14.0}
+BUTCE = ram_gb() - 1.5
+print(f"RAM: {ram_gb():.1f} GB, hesap: {'bf16' if YB else 'fp32'}", flush=True)
 
 KILIT = threading.Lock()
-BOYUTLAR = {"kare": (512, 512), "dikey": (512, 768), "yatay": (768, 512)}
-ADIM = {"turbo": (1, 4, 1), "sd15": (2, 8, 4)}  # min, max, varsayılan
-REHBER = {"turbo": 0.0, "sd15": 1.0}
+BOYUTLAR = {
+    "turbo": {"kare": (512, 512), "dikey": (512, 768), "yatay": (768, 512)},
+    "sd15": {"kare": (512, 512), "dikey": (512, 768), "yatay": (768, 512)},
+    "sdxl": {"kare": (768, 768), "dikey": (640, 896), "yatay": (896, 640)},
+}
+ADIM = {"turbo": (1, 4, 1), "sd15": (2, 8, 4), "sdxl": (2, 8, 4)}  # min, max, varsayılan
+REHBER = {"turbo": 0.0, "sd15": 1.0, "sdxl": 0.0}
+MODEL_ICIN = {"sd1": "sd15", "sd2": "turbo", "sdxl": "sdxl"}
 pipes = {}
+XL = {"durum": "bekliyor", "mesaj": ""}
 
 
 # ---------------------------------------------------------------- modeller
 def yukle(tur):
     t = time.time()
     if tur == "turbo":
-        p = AutoPipelineForText2Image.from_pretrained("model/sd-turbo", variant="fp16", torch_dtype=torch.float32)
-    else:
-        p = AutoPipelineForText2Image.from_pretrained("model15/sd15", variant="fp16", torch_dtype=torch.float32)
+        p = AutoPipelineForText2Image.from_pretrained("model/sd-turbo", variant="fp16", torch_dtype=DT)
+        hizli = "model/taesd"
+    elif tur == "sd15":
+        p = AutoPipelineForText2Image.from_pretrained("model15/sd15", variant="fp16", torch_dtype=DT)
         p.scheduler = LCMScheduler.from_config(p.scheduler.config)
         p.load_lora_weights("model15/lcm", weight_name="pytorch_lora_weights.safetensors", adapter_name="lcm")
         p.fuse_lora(lora_scale=1.0)  # LCM modele gömülür: her adımda ek yük olmaz
         p.unload_lora_weights()
+        hizli = "model/taesd"
+    else:
+        p = StableDiffusionXLPipeline.from_pretrained("model_xl/ill", torch_dtype=DT)
+        p.scheduler = LCMScheduler.from_config(p.scheduler.config)
+        p.load_lora_weights("model_xl/dmd2", weight_name="dmd2_sdxl_4step_lora_fp16.safetensors", adapter_name="dmd2")
+        p.fuse_lora(lora_scale=1.0)
+        p.unload_lora_weights()
+        hizli = "model_xl/taesdxl"
     p.set_progress_bar_config(disable=True)
     p._vae_tam = p.vae
-    p._vae_hizli = AutoencoderTiny.from_pretrained("model/taesd", torch_dtype=torch.float32)
+    p._vae_hizli = AutoencoderTiny.from_pretrained(hizli, torch_dtype=DT)
     p.vae = p._vae_hizli
     p._loralar = set()
     print(f"Model yüklendi: {tur} ({time.time() - t:.1f} sn)", flush=True)
@@ -81,11 +110,32 @@ def yukle(tur):
 def pipe_al(tur):
     """KILIT içindeyken çağrılır."""
     if tur not in pipes:
-        if TEK_MODEL and pipes:
-            pipes.clear()
+        if tur == "sdxl" and XL["durum"] != "hazir":
+            raise ValueError("SDXL hazır değil: " + (XL["mesaj"] or "repodan iniyor, biraz bekle"))
+        while pipes and sum(BOYUT_GB[x] for x in pipes) + BOYUT_GB[tur] > BUTCE:
+            atilan = next(iter(pipes))
+            del pipes[atilan]
             gc.collect()
+            print(f"Bellek için bırakıldı: {atilan}", flush=True)
         pipes[tur] = yukle(tur)
     return pipes[tur]
+
+
+def xl_hazirla():
+    """SDXL dosyalarını repodaki release'ten indirir (arka planda)."""
+    if os.path.isdir("model_xl/ill/unet"):
+        XL.update(durum="hazir", mesaj="")
+        return
+    XL.update(durum="iniyor", mesaj="repodan iniyor (1-3 dk)")
+    t = time.time()
+    r = subprocess.run(["bash", "xl_getir.sh"], capture_output=True, text=True)
+    if r.returncode == 0 and os.path.isdir("model_xl/ill/unet"):
+        XL.update(durum="hazir", mesaj="")
+        print(f"SDXL hazır ({time.time() - t:.0f} sn)", flush=True)
+    else:
+        XL.update(durum="yok", mesaj="SDXL repoda kurulu değil (sdxl-kur workflow'unu çalıştır)" if r.returncode == 2
+                  else "SDXL indirilemedi")
+        print("SDXL indirilemedi:", r.stdout[-300:], r.stderr[-300:], flush=True)
 
 
 # ---------------------------------------------------------------- loralar
@@ -119,13 +169,37 @@ def taban_bul(yol):
     return "bilinmiyor"
 
 
+YAYGIN = {"1girl", "1boy", "solo", "smile", "simple background", "white background", "looking at viewer",
+          "open mouth", "monochrome", "upper body", "full body", "standing", "blush", "short hair", "long hair"}
+
+
+def tetik_bul(yol):
+    """Eğitim etiketlerinden tetik kelimeyi tahmin eder (en sık geçen, yaygın olmayan etiket)."""
+    try:
+        with safe_open(yol, "pt") as f:
+            meta = f.metadata() or {}
+        sayim = {}
+        for d in json.loads(meta.get("ss_tag_frequency") or "{}").values():
+            for k, v in d.items():
+                k = k.strip()
+                sayim[k] = sayim.get(k, 0) + v
+        for k, _ in sorted(sayim.items(), key=lambda x: -x[1])[:3]:
+            if k.lower() not in YAYGIN:
+                return k
+    except Exception:  # noqa: BLE001
+        pass
+    return ""
+
+
 def lora_kaydet(ad, yol, tetik="", kaynak=""):
     taban = taban_bul(yol)
-    if taban in ("sdxl", "flux"):
+    if taban == "flux":
         os.remove(yol)
-        raise ValueError(f"Bu LoRA {taban.upper()} için yapılmış, burada çalışmaz. SD 1.5 LoRA'sı seç.")
+        raise ValueError("Bu LoRA FLUX için yapılmış, burada çalışmaz. SD 1.5 ya da SDXL/Illustrious LoRA'sı seç.")
+    if not tetik.strip():
+        tetik = tetik_bul(yol)
     bilgi = {
-        "ad": ad, "taban": "sd2" if taban == "sd2" else "sd1", "tetik": tetik.strip()[:200],
+        "ad": ad, "taban": taban if taban in ("sd2", "sdxl") else "sd1", "tetik": tetik.strip()[:200],
         "mb": round(os.path.getsize(yol) / 1e6, 1), "kaynak": kaynak,
     }
     with open(os.path.join(LORA_DIR, ad + ".json"), "w") as f:
@@ -165,7 +239,7 @@ def loralari_oku():
                 LORALAR[ad] = json.load(f)
         except Exception:  # noqa: BLE001
             t = taban_bul(yol)
-            LORALAR[ad] = {"ad": ad, "taban": "sd2" if t == "sd2" else "sd1", "tetik": "",
+            LORALAR[ad] = {"ad": ad, "taban": t if t in ("sd2", "sdxl") else "sd1", "tetik": tetik_bul(yol),
                            "mb": round(os.path.getsize(yol) / 1e6, 1), "kaynak": ""}
     print(f"{len(LORALAR)} LoRA bulundu", flush=True)
 
@@ -189,8 +263,8 @@ def link_coz(url, civitai_anahtar=""):
         if not sv:
             raise ValueError("Civitai'de sürüm bulunamadı")
         base = (sv.get("baseModel") or "").lower()
-        if "xl" in base or "pony" in base or "flux" in base or "illustrious" in base:
-            raise ValueError(f"Bu LoRA '{sv.get('baseModel')}' için, burada çalışmaz. 'SD 1.5' olanı seç.")
+        if "flux" in base or "sd 3" in base or "hunyuan" in base or "wan" in base:
+            raise ValueError(f"Bu LoRA '{sv.get('baseModel')}' için, burada çalışmaz. SD 1.5 ya da SDXL/Illustrious olanı seç.")
         url = sv.get("downloadUrl") or f"https://civitai.com/api/download/models/{sv['id']}"
         ad = d.get("name", "")
         tetik = ", ".join(sv.get("trainedWords") or [])
@@ -273,7 +347,7 @@ def lora_sil(ad):
 
 
 # ---------------------------------------------------------------- çizim
-def ciz(istek):
+def ciz(istek, basladi=None):
     prompt = str(istek.get("prompt", "")).strip()[:600]
     if not prompt:
         raise ValueError("Bir şey yaz")
@@ -282,9 +356,9 @@ def ciz(istek):
     if lora and not bilgi:
         raise ValueError("LoRA bulunamadı, listeyi yenile")
     if bilgi:
-        tur = "turbo" if bilgi["taban"] == "sd2" else "sd15"
+        tur = MODEL_ICIN.get(bilgi["taban"], "sd15")
     else:
-        tur = "sd15" if istek.get("model") == "sd15" else "turbo"
+        tur = istek.get("model") if istek.get("model") in ("sd15", "sdxl") else "turbo"
     amin, amax, avars = ADIM[tur]
     try:
         adim = max(amin, min(amax, int(istek.get("adim", avars))))
@@ -294,7 +368,7 @@ def ciz(istek):
         agirlik = max(0.0, min(2.0, float(istek.get("agirlik", 0.8))))
     except (TypeError, ValueError):
         agirlik = 0.8
-    w, h = BOYUTLAR.get(istek.get("boyut", "kare"), (512, 512))
+    w, h = BOYUTLAR[tur].get(istek.get("boyut", "kare"), BOYUTLAR[tur]["kare"])
     tohum = istek.get("tohum")
     tohum = int(tohum) if str(tohum).lstrip("-").isdigit() else random.randint(0, 2**31 - 1)
     if bilgi and bilgi.get("tetik"):
@@ -304,6 +378,8 @@ def ciz(istek):
     kalite = bool(istek.get("kalite", False))
 
     with KILIT:
+        if basladi:
+            basladi()
         t = time.time()
         p = pipe_al(tur)
         isimler, gucler = [], []
@@ -336,8 +412,26 @@ def ciz(istek):
     return {
         "resim": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(),
         "sure": round(sure, 2), "tohum": tohum, "adim": adim, "boyut": f"{w}x{h}",
-        "model": tur, "lora": lora, "prompt": prompt,
+        "model": tur, "lora": lora, "prompt": prompt, "zaman": time.time(),
     }
+
+
+CIZIMLER = {}  # iş id -> durum/sonuç (resim teslim edilince silinir)
+
+
+def ciz_is(is_id, istek):
+    try:
+        CIZIMLER[is_id]["durum"] = "sirada"
+        sonuc = ciz(istek, lambda: CIZIMLER.get(is_id, {}).update(durum="ciziyor"))
+        CIZIMLER[is_id] = {"durum": "bitti", **sonuc}
+    except ValueError as e:
+        CIZIMLER[is_id] = {"durum": "hata", "hata": str(e), "zaman": time.time()}
+    except Exception as e:  # noqa: BLE001
+        print("Çizim hatası:", repr(e), flush=True)
+        CIZIMLER[is_id] = {"durum": "hata", "hata": "Çizerken hata: " + str(e)[:150], "zaman": time.time()}
+    # Alınmayan sonuçlar 10 dk sonra silinir
+    for k in [k for k, v in CIZIMLER.items() if time.time() - v.get("zaman", time.time()) > 600]:
+        CIZIMLER.pop(k, None)
 
 
 # ---------------------------------------------------------------- yetki
@@ -396,12 +490,20 @@ class Isleyici(BaseHTTPRequestHandler):
     def do_GET(self):
         yol = urllib.parse.urlparse(self.path).path
         if yol == "/durum":
-            return self._json(200, {"hazir": True, "mesgul": KILIT.locked(), "modeller": ["turbo", "sd15"],
-                                    "yuklu": list(pipes), "lora_sayisi": len(LORALAR)})
+            return self._json(200, {"hazir": True, "mesgul": KILIT.locked(), "modeller": ["turbo", "sd15", "sdxl"],
+                                    "yuklu": list(pipes), "lora_sayisi": len(LORALAR), "sdxl": XL})
         if not yetkili(self.headers.get("Authorization")):
             return self._json(401, {"hata": "Token geçersiz veya bu repoya yazma yetkisi yok"})
         if yol == "/lora/liste":
             return self._json(200, {"loralar": sorted(LORALAR.values(), key=lambda x: x["ad"])})
+        if yol.startswith("/ciz/is/"):
+            is_id = yol.rsplit("/", 1)[-1]
+            d = CIZIMLER.get(is_id)
+            if not d:
+                return self._json(404, {"durum": "yok", "hata": "Çizim bulunamadı"})
+            if d["durum"] in ("bitti", "hata"):
+                CIZIMLER.pop(is_id, None)  # resim teslim edildi, sunucuda tutulmaz
+            return self._json(200, d)
         if yol.startswith("/lora/is/"):
             return self._json(200, ISLER.get(yol.rsplit("/", 1)[-1], {"durum": "yok", "mesaj": "İş bulunamadı"}))
         self._json(404, {"hata": "yok"})
@@ -412,7 +514,13 @@ class Isleyici(BaseHTTPRequestHandler):
             return self._json(401, {"hata": "Token geçersiz veya bu repoya yazma yetkisi yok"})
         try:
             if yol == "/ciz":
-                return self._json(200, ciz(self._govde_json()))
+                istek = self._govde_json()
+                if not str(istek.get("prompt", "")).strip():
+                    raise ValueError("Bir şey yaz")
+                is_id = uuid.uuid4().hex[:12]
+                CIZIMLER[is_id] = {"durum": "sirada", "zaman": time.time()}
+                threading.Thread(target=ciz_is, args=(is_id, istek), daemon=True).start()
+                return self._json(200, {"is": is_id})
             if yol == "/lora/ekle":
                 d = self._govde_json()
                 if not str(d.get("url", "")).startswith("http"):
@@ -476,6 +584,7 @@ class Isleyici(BaseHTTPRequestHandler):
 
 def baslangic():
     loralari_oku()
+    threading.Thread(target=xl_hazirla, daemon=True).start()
     with KILIT:
         p = pipe_al("turbo")
         t = time.time()
@@ -483,21 +592,37 @@ def baslangic():
         print(f"Isınma: turbo 512x512 1 adım = {time.time() - t:.2f} sn", flush=True)
 
 
-def test(url):
-    """Sunucusuz deneme: LoRA ekle, iki modelle çiz, süreleri yaz."""
+def test(arg):
+    """Sunucusuz deneme. arg: 'hiz' ya da LoRA linki (test_lora olarak eklenip sonra silinir)."""
     baslangic()
-    ekle_is("t", url, "test_lora", "", "")
-    print("Ekleme:", ISLER["t"], flush=True)
-    for istek in ({"prompt": "a red car", "model": "sd15"},
-                  {"prompt": "a red car", "model": "sd15"},
-                  {"prompt": "a red car", "lora": "test_lora", "agirlik": 0.6},
-                  {"prompt": "a red car", "lora": "test_lora", "agirlik": 0.6},
-                  {"prompt": "a red car"}):
-        d = ciz(istek)
-        print(f"Test {istek}: {d['model']} {d['adim']} adım = {d['sure']} sn", flush=True)
-    time.sleep(5)
-    lora_sil("test_lora")
-    time.sleep(5)
+    for _ in range(200):
+        if XL["durum"] not in ("bekliyor", "iniyor"):
+            break
+        time.sleep(3)
+    print("SDXL:", XL, flush=True)
+    istekler = [{"prompt": "a red car"}, {"prompt": "a red car", "model": "sd15"}, {"prompt": "a red car", "model": "sd15"}]
+    if XL["durum"] == "hazir":
+        istekler += [{"prompt": "1girl, red hair, smile", "model": "sdxl"}, {"prompt": "1girl, red hair, smile", "model": "sdxl"}]
+    for ad in LORALAR:
+        istekler.append({"prompt": "smile, simple background", "lora": ad, "agirlik": 0.9})
+    if arg.startswith("http"):
+        ekle_is("t", arg, "test_lora", "", "")
+        print("Ekleme:", ISLER["t"], flush=True)
+        istekler.append({"prompt": "a red car", "lora": "test_lora", "agirlik": 0.6})
+    istekler.append({"prompt": "a red car"})
+    for istek in istekler:
+        try:
+            d = ciz(istek)
+            os.makedirs("/tmp/test", exist_ok=True)
+            with open(f"/tmp/test/{len(os.listdir('/tmp/test'))}_{d['model']}.jpg", "wb") as f:
+                f.write(base64.b64decode(d["resim"].split(",", 1)[1]))
+            print(f"Test {istek}: {d['model']} {d['adim']} adım {d['boyut']} = {d['sure']} sn", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"Test {istek}: HATA {e!r}", flush=True)
+    if "test_lora" in LORALAR:
+        time.sleep(5)
+        lora_sil("test_lora")
+        time.sleep(5)
     print("TEST TAMAM", flush=True)
 
 
