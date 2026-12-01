@@ -103,6 +103,7 @@ jobs:
               gh release view loralar >/dev/null 2>&1 || gh release create loralar --title "LoRA'lar" --notes "Siteden eklenen LoRA'lar."
               gh release upload loralar "loralar/$f" --clobber
             done
+            git push -q origin --delete gelen-lora || true
           fi
           ls -la loralar
 
