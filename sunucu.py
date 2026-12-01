@@ -290,6 +290,7 @@ def xl_hazirla():
 
 # ---------------------------------------------------------------- loralar
 LORALAR = {}  # ad -> {ad, taban, tetik, mb, kaynak}
+YUKLEMELER = {}  # parça parça yüklenen dosyalar: id -> {başlangıç: boyut}
 ISLER = {}  # iş id -> {durum, mesaj}
 
 
@@ -748,6 +749,45 @@ class Isleyici(BaseHTTPRequestHandler):
                 threading.Thread(target=ekle_is, daemon=True, args=(
                     is_id, d["url"], d.get("ad", ""), d.get("tetik", ""), d.get("civitai_anahtar", ""))).start()
                 return self._json(200, {"is": is_id})
+            if yol == "/lora/parca":
+                # Büyük LoRA'lar parça parça gelir (tünel tek seferde 100 MB'tan fazlasını taşımıyor)
+                q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                yid = re.sub(r"[^a-zA-Z0-9]", "", q.get("id", [""])[0])[:24]
+                bas, boyut = int(q.get("bas", ["0"])[0]), int(q.get("boyut", ["0"])[0])
+                n = int(self.headers.get("Content-Length", "0"))
+                if not yid or boyut <= 0 or boyut > 1_100_000_000 or n <= 0 or n > 40_000_000 or bas < 0 or bas + n > boyut:
+                    raise ValueError("Parça geçersiz ya da dosya 1 GB'tan büyük")
+                gecici = f"/tmp/lora_{yid}.part"
+                with open(gecici, "r+b" if os.path.exists(gecici) else "wb") as f:
+                    f.seek(bas)
+                    kalan = n
+                    while kalan > 0:
+                        parca = self.rfile.read(min(kalan, 1 << 20))
+                        if not parca:
+                            break
+                        f.write(parca)
+                        kalan -= len(parca)
+                if kalan:
+                    raise ValueError("Parça eksik geldi")
+                alinan = YUKLEMELER.setdefault(yid, {})
+                alinan[bas] = n
+                if sum(alinan.values()) < boyut:
+                    return self._json(200, {"alindi": sum(alinan.values())})
+                YUKLEMELER.pop(yid, None)
+                ad = guvenli_ad(q.get("ad", ["lora"])[0].rsplit(".", 1)[0])
+                while ad in LORALAR:
+                    ad = ad[:36] + "_" + uuid.uuid4().hex[:3]
+                hedef = os.path.join(LORA_DIR, ad + ".safetensors")
+                os.replace(gecici, hedef)
+                try:
+                    bilgi = lora_kaydet(ad, hedef, q.get("tetik", [""])[0], "yükleme")
+                except ValueError:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    if os.path.exists(hedef):
+                        os.remove(hedef)
+                    raise ValueError("Dosya .safetensors LoRA'sı değil gibi") from e
+                return self._json(200, {"lora": bilgi})
             if yol == "/lora/yukle":
                 q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 n = int(self.headers.get("Content-Length", "0"))

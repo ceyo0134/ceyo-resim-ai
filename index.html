@@ -184,7 +184,7 @@
         <button id="loraDosyaBtn" class="ikincil" disabled>Dosyadan yükle</button>
       </div>
       <input id="loraDosya" type="file" accept=".safetensors" class="gizli">
-      <div class="kucuk" style="margin-top:6px"><b>SD 1.5</b>, <b>SDXL / Illustrious / Pony</b> ve <b>Anima</b> LoRA'ları çalışır (Flux çalışmaz). Model kendisi seçilir. Dosyadan yüklemede sınır ~100 MB.</div>
+      <div class="kucuk" style="margin-top:6px"><b>SD 1.5</b>, <b>SDXL / Illustrious / Pony</b> ve <b>Anima</b> LoRA'ları çalışır (Flux çalışmaz). Model kendisi seçilir. Dosyadan yükleme 1 GB'a kadar (parça parça gider).</div>
       <div id="loraDurum" class="kucuk" style="margin-top:6px"></div>
       <div id="loraListe" style="margin-top:10px"></div>
     </div>
@@ -366,14 +366,32 @@
 
   async function loraYukle(dosya) {
     if (!dosya) return;
-    if (dosya.size > 100e6) { $("loraDurum").textContent = "Dosya 100 MB'tan büyük; linkten ekle."; return; }
+    if (dosya.size > 1e9) { $("loraDurum").textContent = "Dosya 1 GB'tan büyük."; return; }
     $("loraDosyaBtn").disabled = true;
-    $("loraDurum").textContent = "Yükleniyor... (" + (dosya.size / 1e6).toFixed(1) + " MB)";
+    const PARCA = 20e6, yid = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const ad = $("loraAd").value.trim() || dosya.name, tetik = $("loraTetik").value.trim();
+    const mb = (dosya.size / 1e6).toFixed(1);
     try {
-      const ad = $("loraAd").value.trim() || dosya.name;
-      const d = await sunucu(`/lora/yukle?ad=${encodeURIComponent(ad)}&tetik=${encodeURIComponent($("loraTetik").value.trim())}`,
-        { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: dosya });
-      $("loraDurum").textContent = "Eklendi: " + d.lora.ad;
+      let d = null;
+      for (let bas = 0; bas < dosya.size; bas += PARCA) {
+        const parca = dosya.slice(bas, Math.min(bas + PARCA, dosya.size));
+        $("loraDurum").textContent = `Yükleniyor... %${Math.floor(bas / dosya.size * 100)} (${mb} MB)`;
+        let son = null;
+        for (let deneme = 0; deneme < 4; deneme++) {
+          try {
+            d = await sunucu(`/lora/parca?id=${yid}&bas=${bas}&boyut=${dosya.size}&ad=${encodeURIComponent(ad)}&tetik=${encodeURIComponent(tetik)}`,
+              { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: parca });
+            son = null; break;
+          } catch (e) {
+            son = e;
+            if (/geçersiz|LoRA|çalışmaz/.test(e.message)) break;
+            await new Promise(r => setTimeout(r, 2000 * (deneme + 1)));
+          }
+        }
+        if (son) throw son;
+      }
+      if (!d || !d.lora) throw new Error("Yükleme tamamlanamadı");
+      $("loraDurum").textContent = "Eklendi: " + d.lora.ad + (d.lora.tetik ? " (tetik: " + d.lora.tetik + ")" : "");
       $("loraAd").value = $("loraTetik").value = "";
       await loraListele(); $("loraSec").value = d.lora.ad; loraSecildi();
     } catch (e) { $("loraDurum").textContent = e.message; }
