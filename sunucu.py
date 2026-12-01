@@ -38,8 +38,15 @@ BOYUTLAR = {"kare": (512, 512), "dikey": (512, 768), "yatay": (768, 512)}
 
 # Isınma: ilk istek yavaş olmasın
 with KILIT:
+    for _i in range(3):
+        _t = time.time()
+        pipe(prompt="a cat", num_inference_steps=1, guidance_scale=0.0, width=512, height=512)
+        print(f"Isınma {_i + 1}: 512x512 1 adım = {time.time() - _t:.2f} sn", flush=True)
+    pipe.vae = VAE_TAM
+    _t = time.time()
     pipe(prompt="a cat", num_inference_steps=1, guidance_scale=0.0, width=512, height=512)
-print("Isınma bitti", flush=True)
+    print(f"Yüksek kalite 512x512 1 adım = {time.time() - _t:.2f} sn", flush=True)
+    pipe.vae = VAE_HIZLI
 
 _onayli = {}
 
