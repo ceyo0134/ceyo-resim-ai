@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Ceyo Resim AI</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0e0f13">
+<link rel="icon" href="ikon-192.png">
 <style>
   :root { --bg:#0e0f13; --kart:#181a21; --cizgi:#2a2d38; --yazi:#ececf1; --soluk:#9a9cab; --vurgu:#7c5cff; --yesil:#2fbf71; --kirmizi:#ef4f5f; --sari:#f2b84b; }
   * { box-sizing:border-box; }
@@ -40,12 +43,51 @@
   .lora-satir { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--cizgi); }
   .lora-satir .ad { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
   .lora-satir button { padding:6px 10px; font-size:13px; }
+  .kut-btn { position:fixed; top:12px; right:12px; z-index:20; background:var(--kart); border:1px solid var(--cizgi); padding:8px 12px; border-radius:12px; font-size:15px; }
+  .cekmece { position:fixed; inset:0 0 0 auto; width:min(92vw,460px); background:var(--bg); border-left:1px solid var(--cizgi); z-index:30; display:flex; flex-direction:column; transition:transform .25s; box-shadow:-10px 0 30px #0008; }
+  .cekmece.kapali { transform:translateX(105%); }
+  .cekmece-ust { display:flex; align-items:center; gap:8px; padding:14px; border-bottom:1px solid var(--cizgi); }
+  .cekmece-ust b { flex:1; font-size:18px; }
+  .cekmece-ic { overflow-y:auto; padding:12px; flex:1; }
+  .perde { position:fixed; inset:0; background:#0008; z-index:25; }
+  .bakis { position:fixed; inset:0; background:#000e; z-index:40; display:flex; flex-direction:column; padding:14px; gap:10px; overflow-y:auto; }
+  .bakis img { width:100%; max-height:65vh; object-fit:contain; border-radius:10px; }
+  .bekleyen { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--cizgi); font-size:14px; }
+  .bekleyen .y { flex:1; min-width:0; }
+  .bekleyen .p { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .bekleyen button { padding:6px 10px; font-size:13px; }
+  .cihaz-satir { font-size:13px; color:var(--soluk); margin-top:4px; }
   .hata { color:var(--kirmizi); font-size:14px; margin-top:8px; min-height:1em; }
   .yukleniyor { height:4px; border-radius:4px; background:linear-gradient(90deg,transparent,var(--vurgu),transparent); background-size:200% 100%; animation:kay 1s linear infinite; margin-top:10px; }
   @keyframes kay { from { background-position:200% 0; } to { background-position:-200% 0; } }
 </style>
 </head>
 <body>
+<button id="kutuphaneBtn" class="kut-btn gizli">📚 <span id="kutSay">0</span></button>
+<div id="perde" class="perde gizli"></div>
+<div id="kutuphane" class="cekmece kapali">
+  <div class="cekmece-ust">
+    <b>📚 Kütüphane</b>
+    <button id="galeriSilBtn" class="ikincil" style="padding:6px 10px;font-size:13px">Hepsini sil</button>
+    <button id="kutKapat" class="ikincil" style="padding:6px 12px">✕</button>
+  </div>
+  <div class="cekmece-ic">
+    <div class="kucuk" style="margin-bottom:10px">Resimler sadece bu telefonun tarayıcısında durur, hiçbir sunucuya gitmez.</div>
+    <div id="galeri" class="galeri"></div>
+    <div id="galeriBos" class="kucuk">Henüz resim yok.</div>
+  </div>
+</div>
+<div id="bakis" class="bakis gizli">
+  <div class="satir"><b style="flex:1">Resim</b><button id="bakisKapat" class="ikincil" style="flex:0 0 auto">✕</button></div>
+  <img id="bakisImg" alt="">
+  <div id="bakisBilgi" class="kucuk"></div>
+  <div class="satir">
+    <a id="bakisIndir" download="ceyo.jpg"><button style="width:100%">İndir</button></a>
+    <button id="bakisTohum" class="ikincil">Tekrar kullan</button>
+    <button id="bakisSil" class="kirmizi" style="flex:0 0 auto">Sil</button>
+  </div>
+</div>
+
 <div class="kap">
   <h1>🎨 Ceyo <span>Resim AI</span></h1>
 
@@ -63,6 +105,13 @@
 
   <!-- Ana ekran -->
   <div id="anaEkran" class="gizli">
+    <div class="kart" id="cihazKart">
+      <div style="font-weight:600">📱 Telefonun</div>
+      <div id="cihazBilgi" class="cihaz-satir">Taranıyor...</div>
+      <div id="cihazArka" class="cihaz-satir"></div>
+      <div id="cihazAlan" class="cihaz-satir"></div>
+      <button id="bildirimBtn" class="gizli" style="width:100%;margin-top:10px">🔔 Arka plan bildirimlerini aç</button>
+    </div>
     <div class="kart">
       <div class="satir">
         <div class="durum"><div id="nokta" class="nokta"></div><span id="durumYazi">Kontrol ediliyor...</span></div>
@@ -113,12 +162,11 @@
           <label class="kutu" style="margin:0"><input id="kalite" type="checkbox"> Yüksek kalite (yavaş)</label>
         </div>
       </div>
-      <div class="satir" style="margin-top:12px">
-        <button id="cizBtn" disabled>Çiz</button>
-        <button id="iptalBtn" class="kirmizi gizli" style="flex:0 0 auto">İptal</button>
-      </div>
+      <button id="cizBtn" style="width:100%;margin-top:12px" disabled>Çiz</button>
+      <div class="kucuk" style="margin-top:6px">Çizerken siteden çıkabilirsin; bitince kütüphaneye kendisi kaydedilir.</div>
       <div id="cizYuk" class="yukleniyor gizli"></div>
       <div id="cizHata" class="hata"></div>
+      <div id="bekleyenler"></div>
     </div>
 
     <div class="kart">
@@ -147,14 +195,6 @@
         <span id="sonucBilgi"></span>
         <a id="indir" download="ceyo-resim.jpg" style="color:var(--vurgu)">İndir</a>
       </div>
-    </div>
-
-    <div id="galeriKart" class="kart gizli">
-      <div class="satir" style="margin-bottom:8px">
-        <div class="kucuk">Galerin (sadece bu tarayıcıda durur)</div>
-        <button id="galeriSilBtn" class="ikincil" style="flex:0 0 auto;padding:6px 10px;font-size:13px">Hepsini sil</button>
-      </div>
-      <div id="galeri" class="galeri"></div>
     </div>
 
     <button id="cikisBtn" class="ikincil" style="width:100%">Çıkış yap</button>
@@ -212,6 +252,9 @@
       if (!d.permissions || !d.permissions.push) throw new Error("Bu token'ın repoya yazma yetkisi yok.");
       $("girisKart").classList.add("gizli");
       $("anaEkran").classList.remove("gizli");
+      $("kutuphaneBtn").classList.remove("gizli");
+      cihazTara().then(() => bildirimHazirla(false));
+      bekleyenleriSurdur();
       durumKontrol();
       dongu = setInterval(durumKontrol, 6000);
       return true;
@@ -358,6 +401,7 @@
               sunucuUrl = durum.url;
               const dk = Math.round((Date.now() - new Date(run.run_started_at || run.created_at)) / 60000);
               sdxlDurum = pd.sdxl || null;
+              if ((pd.vapid && pd.vapid !== VAPID) || sunucuUrl !== durum.url) { VAPID = pd.vapid || ""; sunucuUrl = durum.url; bildirimHazirla(false); }
               let xl = sdxlDurum && sdxlDurum.durum !== "hazir" ? ` · SDXL: ${sdxlDurum.mesaj || sdxlDurum.durum}` : "";
               if (pd.anima && pd.anima.durum !== "hazir") xl += ` · Anima: ${pd.anima.mesaj || pd.anima.durum}`;
               durumGoster("acik", "Açık", `${pd.mesgul ? "Şu an çiziyor · " : ""}${dk} dk'dır açık (en fazla ~5,8 saat)${xl}`);
@@ -407,13 +451,45 @@
     } finally { $("kapatBtn").disabled = false; }
   }
 
+  // ---------- Çizim: istek gönderilir, takip edilir. Bekleyenler tarayıcıda not edilir,
+  // sayfa kapansa/arka plana gitse de kaldığı yerden devam eder.
+  const uyku = ms => new Promise(r => setTimeout(r, ms));
+  function bekleyenAl() { try { return JSON.parse(localStorage.getItem("ceyoBekleyen") || "[]"); } catch { return []; } }
+  function bekleyenKoy(a) { try { localStorage.setItem("ceyoBekleyen", JSON.stringify(a)); } catch {} }
+  function bekleyenSil(id) { bekleyenKoy(bekleyenAl().filter(x => x.is !== id)); bekleyenCiz(); }
+  const satirDurum = {};
+  const takipte = new Set();
+
+  async function sunucuAt(url, yol, ayar = {}) {
+    const r = await fetch(url + yol, { cache: "no-store", ...ayar, headers: { "Authorization": "token " + TOKEN, ...(ayar.headers || {}) } });
+    return r.json();
+  }
+
+  function bekleyenCiz() {
+    const kutu = $("bekleyenler"); kutu.innerHTML = "";
+    const liste = bekleyenAl();
+    $("cizYuk").classList.toggle("gizli", !liste.length);
+    liste.forEach(b => {
+      const satir = document.createElement("div"); satir.className = "bekleyen";
+      const y = document.createElement("div"); y.className = "y";
+      y.innerHTML = "<div class='p'></div><div class='kucuk'></div>";
+      y.querySelector(".p").textContent = "🕒 " + b.prompt;
+      y.querySelector(".kucuk").textContent = satirDurum[b.is] || "Gönderildi";
+      const ib = document.createElement("button"); ib.className = "kirmizi"; ib.textContent = "İptal";
+      ib.onclick = async () => {
+        bekleyenSil(b.is);
+        try { await sunucuAt(b.url, "/ciz/iptal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is: b.is }) }); } catch {}
+      };
+      satir.append(y, ib); kutu.appendChild(satir);
+    });
+  }
+
   async function ciz() {
     const prompt = $("prompt").value.trim();
     $("cizHata").textContent = "";
     if (!prompt) { $("cizHata").textContent = "Bir şey yaz."; return; }
     if (!sunucuUrl) { $("cizHata").textContent = "Sunucu açık değil."; return; }
-    $("cizBtn").disabled = true; $("cizYuk").classList.remove("gizli");
-    const bas = Date.now();
+    $("cizBtn").disabled = true;
     try {
       const is = await sunucu("/ciz", {
         method: "POST",
@@ -424,63 +500,185 @@
           tohum: $("tohum").value.trim() || null, kalite: $("kalite").checked
         })
       });
-      let d = null;
-      aktifIs = is.is;
-      $("iptalBtn").classList.remove("gizli");
-      for (let i = 0; i < 2400 && !d && aktifIs; i++) {
-        await new Promise(r => setTimeout(r, 1000));
-        if (!aktifIs) break;
-        const c = await sunucu("/ciz/is/" + is.is);
-        if (c.durum === "bitti") d = c;
-        else if (c.durum === "hata") throw new Error(c.hata || "Çizilemedi");
-        else if (c.durum === "yok") throw new Error("Çizim iptal edildi ya da sunucu yeniden başladı");
-        else {
-          const sn = ((Date.now() - bas) / 1000).toFixed(0);
-          let yazi = c.durum === "ciziyor" ? `Çiziyor... ${sn} sn` : `Sırada... ${sn} sn`;
-          if (c.durum === "sirada" && c.simdi) yazi += ` (şu an ${MODEL_YAZI[c.simdi.model] || c.simdi.model} çiziliyor, ${c.simdi.sn} sn'dir)`;
-          $("cizHata").innerHTML = `<span style="color:var(--soluk)">${yazi}</span>`;
-        }
-      }
-      if (!d) {
-        if (!aktifIs) throw new Error("İptal edildi");
-        await sunucu("/ciz/iptal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is: is.is }) }).catch(() => {});
-        throw new Error("Çok uzun sürdü, iptal edildi");
-      }
-      $("cizHata").textContent = "";
-      const toplam = ((Date.now() - bas) / 1000).toFixed(1);
-      $("sonucImg").src = d.resim;
-      $("indir").href = d.resim;
-      $("indir").download = "ceyo-" + d.tohum + ".jpg";
-      $("sonucBilgi").textContent = `${MODEL_YAZI[d.model] || d.model}${d.lora ? " + " + d.lora : ""} · ${d.boyut} · ${d.adim} adım · tohum ${d.tohum} · çizim ${d.sure} sn (toplam ${toplam} sn)`;
-      $("sonuc").classList.remove("gizli");
-      d.id = Date.now() + "_" + d.tohum;
-      d.zaman = Date.now();
-      gecmis.unshift(d);
-      galeriCiz();
-      galeriKaydet(d);
+      const b = { is: is.is, url: sunucuUrl, bas: Date.now(), prompt };
+      bekleyenKoy([...bekleyenAl(), b]);
+      bekleyenCiz();
+      takip(b);
     } catch (e) {
-      $("cizHata").textContent = e.message || "Çizilemedi.";
-      durumKontrol();
+      $("cizHata").textContent = e.message || "Gönderilemedi.";
     } finally {
-      aktifIs = null;
-      $("iptalBtn").classList.add("gizli");
-      $("cizBtn").disabled = !sunucuUrl; $("cizYuk").classList.add("gizli");
+      $("cizBtn").disabled = !sunucuUrl;
     }
+  }
+
+  async function takip(b) {
+    if (takipte.has(b.is)) return;
+    takipte.add(b.is);
+    let hataSayisi = 0;
+    try {
+      while (bekleyenAl().some(x => x.is === b.is)) {
+        if (await kayitVar(b.is)) { bitti(b, null); return; }  // arka plan işçisi kaydetmiş
+        let c = null;
+        try { c = await sunucuAt(b.url, "/ciz/is/" + b.is); hataSayisi = 0; } catch { hataSayisi++; }
+        if (c && c.durum === "bitti") {
+          delete c.durum; c.id = b.is; c.zaman = Date.now();
+          await galeriKaydet(c);
+          sunucuAt(b.url, "/ciz/teslim", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is: b.is }) }).catch(() => {});
+          bitti(b, c); return;
+        }
+        if (c && (c.durum === "hata" || c.durum === "yok")) {
+          bekleyenSil(b.is);
+          $("cizHata").textContent = c.durum === "yok" ? "Bir çizim kayboldu (sunucu yeniden başlamış)." : (c.hata || "Çizilemedi.");
+          return;
+        }
+        if (!c && hataSayisi > 40 && b.url !== sunucuUrl) {
+          bekleyenSil(b.is); $("cizHata").textContent = "Sunucu kapandığı için bir çizim kayboldu."; return;
+        }
+        if (c) {
+          const sn = Math.round((Date.now() - b.bas) / 1000);
+          let yazi = c.durum === "ciziyor" ? `Çiziyor... ${sn} sn` : `Sırada... ${sn} sn`;
+          if (c.durum === "sirada" && c.simdi) yazi += ` (şu an ${MODEL_YAZI[c.simdi.model] || c.simdi.model} çiziliyor)`;
+          satirDurum[b.is] = yazi;
+        } else satirDurum[b.is] = "Sunucuya ulaşılamıyor, tekrar deneniyor...";
+        bekleyenCiz();
+        await uyku(document.hidden ? 5000 : 1500);
+      }
+    } finally { takipte.delete(b.is); }
+  }
+
+  function bekleyenleriSurdur() { bekleyenCiz(); bekleyenAl().forEach(takip); }
+
+  async function bitti(b, d) {
+    bekleyenSil(b.is);
+    await galeriYukle();
+    d = d || gecmis.find(x => x.id === b.is);
+    if (!d) return;
+    const toplam = Math.round((Date.now() - b.bas) / 1000);
+    $("sonucImg").src = d.resim;
+    $("indir").href = d.resim;
+    $("indir").download = "ceyo-" + d.tohum + ".jpg";
+    $("sonucBilgi").textContent = `${MODEL_YAZI[d.model] || d.model}${d.lora ? " + " + d.lora : ""} · ${d.boyut} · ${d.adim} adım · tohum ${d.tohum} · çizim ${d.sure} sn (toplam ${toplam} sn) · kütüphaneye kaydedildi`;
+    $("sonuc").classList.remove("gizli");
+    if (document.hidden) document.title = "✅ Resim hazır - Ceyo Resim AI";
+    try { navigator.vibrate && navigator.vibrate(150); } catch {}
+  }
+
+  // ---------- Cihaz tarama: telefonun neyi desteklediğine bakıp yöntemi seçer
+  const CIHAZ = {};
+  async function cihazTara() {
+    const ua = navigator.userAgent;
+    CIHAZ.android = (ua.match(/Android (\d+(\.\d+)?)/) || [])[1];
+    CIHAZ.ios = /iPhone|iPad|iPod/.test(ua);
+    const t = ua.match(/(SamsungBrowser|Firefox|OPR|EdgA|YaBrowser|Chrome|Version)\/(\d+)/);
+    CIHAZ.tarayici = t ? ({ SamsungBrowser: "Samsung Internet", OPR: "Opera", EdgA: "Edge", YaBrowser: "Yandex", Version: "Safari" }[t[1]] || t[1]) + " " + t[2] : "Tarayıcı";
+    CIHAZ.model = "";
+    try {
+      if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+        const h = await navigator.userAgentData.getHighEntropyValues(["model", "platformVersion"]);
+        CIHAZ.model = h.model || "";
+      }
+    } catch {}
+    CIHAZ.ram = navigator.deviceMemory;
+    CIHAZ.cekirdek = navigator.hardwareConcurrency;
+    CIHAZ.ekran = Math.round(screen.width * devicePixelRatio) + "×" + Math.round(screen.height * devicePixelRatio);
+    CIHAZ.uygulama = matchMedia("(display-mode: standalone)").matches;
+    CIHAZ.push = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+    if (CIHAZ.ios && !CIHAZ.uygulama) CIHAZ.push = false;  // iPhone'da sadece ana ekrandan açınca çalışır
+    try { if (navigator.storage && navigator.storage.persist) CIHAZ.kalici = await navigator.storage.persist(); } catch {}
+    cihazCiz();
+  }
+
+  async function cihazCiz() {
+    const p = [];
+    p.push(CIHAZ.android ? "Android " + CIHAZ.android : CIHAZ.ios ? "iPhone/iPad" : "Bilgisayar");
+    if (CIHAZ.model) p.push(CIHAZ.model);
+    p.push(CIHAZ.tarayici);
+    if (CIHAZ.ram) p.push("~" + CIHAZ.ram + " GB RAM");
+    if (CIHAZ.cekirdek) p.push(CIHAZ.cekirdek + " çekirdek");
+    p.push(CIHAZ.ekran);
+    $("cihazBilgi").textContent = p.join(" · ");
+    const izin = "Notification" in window ? Notification.permission : "yok";
+    let arka;
+    if (!CIHAZ.push) arka = CIHAZ.ios ? "⚠️ Arka plan bildirimi için siteyi Paylaş → Ana Ekrana Ekle ile ekleyip oradan aç. Şimdilik: siteye dönünce resim kendisi alınır."
+                                       : "⚠️ Bu tarayıcı arka plan bildirimini desteklemiyor. Siteye dönünce resim kendisi alınır.";
+    else if (izin === "granted") arka = "✅ Arka plan açık: çizim bitince bildirim gelir, resim site kapalıyken bile kütüphaneye kaydedilir.";
+    else if (izin === "denied") arka = "❌ Bildirim izni kapalı. Tarayıcı ayarlarından bu siteye bildirim izni ver. Şimdilik: siteye dönünce resim alınır.";
+    else arka = "🔔 Telefonun arka plan bildirimini destekliyor. Açarsan siteden çıksan bile resim kaydedilir.";
+    $("cihazArka").textContent = arka;
+    $("bildirimBtn").classList.toggle("gizli", !(CIHAZ.push && izin === "default"));
+    try {
+      const a = await navigator.storage.estimate();
+      $("cihazAlan").textContent = `Kütüphane alanı: ${(a.usage / 1e6).toFixed(1)} MB kullanılıyor / ${(a.quota / 1e9).toFixed(1)} GB` +
+        (CIHAZ.kalici ? " · kalıcı ✅" : " · tarayıcı yer açarken silebilir");
+    } catch {}
+  }
+
+  // ---------- Bildirim (Web Push)
+  let VAPID = "";
+  function b64u8(b) { const s = atob((b + "===".slice((b.length + 3) % 4)).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(s, c => c.charCodeAt(0)); }
+  async function ayarKoy(k, v) { try { const db = await vt(); db.transaction("ayarlar", "readwrite").objectStore("ayarlar").put({ k, v }); } catch {} }
+  async function ayarSil(k) { try { const db = await vt(); db.transaction("ayarlar", "readwrite").objectStore("ayarlar").delete(k); } catch {} }
+  let swKayit = null;
+  async function swHazirla() {
+    if (!("serviceWorker" in navigator)) return null;
+    try { swKayit = swKayit || await navigator.serviceWorker.register("sw.js"); } catch { swKayit = null; }
+    return swKayit;
+  }
+  async function bildirimHazirla(sor) {
+    if (!CIHAZ.push) return;
+    const reg = await swHazirla(); if (!reg) return;
+    if (sor && Notification.permission === "default") { try { await Notification.requestPermission(); } catch {} }
+    cihazCiz();
+    if (Notification.permission !== "granted") return;
+    await ayarKoy("token", TOKEN);
+    if (sunucuUrl) await ayarKoy("url", sunucuUrl);
+    if (!VAPID || !sunucuUrl) return;
+    try {
+      await navigator.serviceWorker.ready;
+      const anahtar = b64u8(VAPID);
+      let sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        const eski = sub.options && sub.options.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
+        if (!eski || eski.length !== anahtar.length || eski.some((x, i) => x !== anahtar[i])) { await sub.unsubscribe(); sub = null; }
+      }
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: anahtar });
+      await sunucu("/bildirim/abone", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(sub.toJSON()) });
+    } catch (e) { $("cihazArka").textContent += " (Bildirim kaydı başarısız: " + (e.message || e) + ")"; }
   }
 
   // ---------- Galeri: tarayıcının kendi deposunda (IndexedDB) durur, hiçbir sunucuya gitmez.
   function vt() {
     return new Promise((ok, red) => {
       try {
-        const r = indexedDB.open("ceyoResimAI", 1);
-        r.onupgradeneeded = () => r.result.createObjectStore("resimler", { keyPath: "id" });
+        const r = indexedDB.open("ceyoResimAI", 2);
+        r.onupgradeneeded = () => {
+          const d = r.result;
+          if (!d.objectStoreNames.contains("resimler")) d.createObjectStore("resimler", { keyPath: "id" });
+          if (!d.objectStoreNames.contains("ayarlar")) d.createObjectStore("ayarlar", { keyPath: "k" });
+        };
         r.onsuccess = () => ok(r.result);
         r.onerror = () => red(r.error);
       } catch (e) { red(e); }
     });
   }
   async function galeriKaydet(d) {
-    try { const db = await vt(); db.transaction("resimler", "readwrite").objectStore("resimler").put(d); } catch {}
+    try {
+      const db = await vt();
+      await new Promise(ok => { const t = db.transaction("resimler", "readwrite"); t.objectStore("resimler").put(d); t.oncomplete = ok; t.onerror = ok; });
+    } catch {}
+  }
+  async function kayitVar(id) {
+    try {
+      const db = await vt();
+      return await new Promise(ok => { const r = db.transaction("resimler").objectStore("resimler").getKey(id); r.onsuccess = () => ok(r.result !== undefined); r.onerror = () => ok(false); });
+    } catch { return false; }
+  }
+  async function galeriTekSil(id) {
+    try {
+      const db = await vt();
+      await new Promise(ok => { const t = db.transaction("resimler", "readwrite"); t.objectStore("resimler").delete(id); t.oncomplete = ok; t.onerror = ok; });
+    } catch {}
+    await galeriYukle();
   }
   async function galeriYukle() {
     try {
@@ -494,20 +692,33 @@
     } catch {}
   }
   async function galeriSil() {
-    if (!confirm("Galerideki bütün resimler bu tarayıcıdan silinsin mi?")) return;
+    if (!confirm("Kütüphanedeki bütün resimler bu telefondan silinsin mi?")) return;
     try { const db = await vt(); db.transaction("resimler", "readwrite").objectStore("resimler").clear(); } catch {}
     gecmis = []; galeriCiz();
   }
 
   function galeriCiz() {
     const g = $("galeri"); g.innerHTML = "";
-    gecmis.slice(0, 60).forEach(d => {
-      const im = new Image(); im.src = d.resim; im.alt = "";
-      im.onclick = () => { $("sonucImg").src = d.resim; $("indir").href = d.resim; $("tohum").value = d.tohum; window.scrollTo({ top: 0, behavior: "smooth" }); };
+    gecmis.forEach(d => {
+      const im = new Image(); im.src = d.resim; im.alt = ""; im.loading = "lazy";
+      im.onclick = () => bakisAc(d);
       g.appendChild(im);
     });
-    $("galeriKart").classList.toggle("gizli", gecmis.length < 1);
+    $("galeriBos").classList.toggle("gizli", gecmis.length > 0);
+    $("kutSay").textContent = gecmis.length;
   }
+  let bakilan = null;
+  function bakisAc(d) {
+    bakilan = d;
+    $("bakisImg").src = d.resim;
+    $("bakisIndir").href = d.resim; $("bakisIndir").download = "ceyo-" + d.tohum + ".jpg";
+    const tarih = d.zaman ? new Date(d.zaman).toLocaleString("tr-TR") : "";
+    $("bakisBilgi").textContent = `${d.prompt || ""}\n${MODEL_YAZI[d.model] || d.model || ""}${d.lora ? " + " + d.lora : ""} · ${d.boyut || ""} · ${d.adim || "?"} adım · tohum ${d.tohum} · ${tarih}`;
+    $("bakisBilgi").style.whiteSpace = "pre-wrap";
+    $("bakis").classList.remove("gizli");
+  }
+  function kutuphaneAc() { galeriYukle(); $("kutuphane").classList.remove("kapali"); $("perde").classList.remove("gizli"); }
+  function kutuphaneKapat() { $("kutuphane").classList.add("kapali"); $("perde").classList.add("gizli"); }
 
   $("girisBtn").onclick = async () => {
     const t = $("token").value;
@@ -521,11 +732,32 @@
   $("adim").oninput = () => { $("adimYazi").textContent = $("adim").value; };
   $("model").onchange = modelDegisti;
   $("galeriSilBtn").onclick = galeriSil;
-  $("iptalBtn").onclick = async () => {
-    const id = aktifIs; if (!id) return;
-    aktifIs = null;
-    try { await sunucu("/ciz/iptal", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ is: id }) }); } catch {}
+  $("kutuphaneBtn").onclick = kutuphaneAc;
+  $("kutKapat").onclick = kutuphaneKapat;
+  $("perde").onclick = kutuphaneKapat;
+  $("bakisKapat").onclick = () => $("bakis").classList.add("gizli");
+  $("bakisSil").onclick = async () => {
+    if (!bakilan || !confirm("Bu resim silinsin mi?")) return;
+    await galeriTekSil(bakilan.id); $("bakis").classList.add("gizli");
   };
+  $("bakisTohum").onclick = () => {
+    if (!bakilan) return;
+    $("tohum").value = bakilan.tohum;
+    if (bakilan.prompt) $("prompt").value = bakilan.prompt;
+    $("bakis").classList.add("gizli"); kutuphaneKapat(); window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  $("bildirimBtn").onclick = () => bildirimHazirla(true);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) { document.title = "Ceyo Resim AI"; galeriYukle(); if (TOKEN) bekleyenleriSurdur(); cihazCiz(); }
+  });
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("message", e => {
+      const m = e.data || {};
+      if (m.tur === "yeni") { galeriYukle(); bekleyenAl().filter(b => b.is === m.id).forEach(b => bitti(b, null)); }
+      if (m.tur === "kutuphane") kutuphaneAc();
+    });
+  }
+  if (location.hash === "#kutuphane") setTimeout(kutuphaneAc, 300);
   $("loraSec").onchange = loraSecildi;
   $("agirlik").oninput = () => { $("agirlikYazi").textContent = $("agirlik").value; };
   $("loraEkleBtn").onclick = loraEkle;
@@ -533,6 +765,8 @@
   $("loraDosya").onchange = e => loraYukle(e.target.files[0]);
   $("cikisBtn").onclick = () => {
     depo.sil(); TOKEN = ""; sunucuUrl = ""; clearInterval(dongu);
+    ayarSil("token"); ayarSil("url");
+    $("kutuphaneBtn").classList.add("gizli");
     $("anaEkran").classList.add("gizli"); $("girisKart").classList.remove("gizli");
   };
 

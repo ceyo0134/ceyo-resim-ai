@@ -35,6 +35,39 @@ import torch
 from diffusers import AutoencoderTiny, AutoPipelineForText2Image, LCMScheduler, StableDiffusionXLPipeline
 from safetensors import safe_open
 
+# ---------------------------------------------------------------- bildirim (Web Push)
+# Her açılışta yeni anahtar üretilir; site açılınca kendini yeniden kaydeder.
+try:
+    from cryptography.hazmat.primitives import serialization
+    from py_vapid import Vapid01
+    from pywebpush import WebPushException, webpush
+
+    VAPID = Vapid01()
+    VAPID.generate_keys()
+    VAPID_ACIK = base64.urlsafe_b64encode(VAPID.public_key.public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)).rstrip(b"=").decode()
+except Exception as _e:  # noqa: BLE001
+    print("Bildirim kapalı:", _e, flush=True)
+    VAPID = None
+    VAPID_ACIK = ""
+ABONELER = {}  # endpoint -> abonelik
+
+
+def bildir(veri):
+    """Kayıtlı tarayıcılara 'resim hazır' bildirimi gönderir (resmin kendisi değil, sadece iş numarası)."""
+    if not VAPID:
+        return
+    for ep, abone in list(ABONELER.items()):
+        try:
+            webpush(abone, json.dumps(veri), vapid_private_key=VAPID,
+                    vapid_claims={"sub": "mailto:ceyo-resim-ai@users.noreply.github.com"}, ttl=3600)
+        except WebPushException as e:
+            if getattr(e, "response", None) is not None and e.response.status_code in (404, 410):
+                ABONELER.pop(ep, None)
+            print("Bildirim gönderilemedi:", str(e)[:120], flush=True)
+        except Exception as e:  # noqa: BLE001
+            print("Bildirim hatası:", str(e)[:120], flush=True)
+
 REPO = os.environ.get("GITHUB_REPOSITORY", "ceyo0134/ceyo-resim-ai")
 PORT = int(os.environ.get("PORT", "8000"))
 LORA_DIR = "loralar"
@@ -579,6 +612,8 @@ def ciz_is(is_id, istek):
         CIZIMLER[is_id]["durum"] = "sirada"
         sonuc = ciz(istek, lambda: CIZIMLER.get(is_id, {}).update(durum="ciziyor"), is_id)
         CIZIMLER[is_id] = {"durum": "bitti", **sonuc}
+        threading.Thread(target=bildir, args=({"is": is_id, "durum": "bitti", "prompt": sonuc["prompt"][:80]},),
+                         daemon=True).start()
     except Iptal:
         CIZIMLER.pop(is_id, None)
         print("Çizim iptal edildi", flush=True)
@@ -587,8 +622,11 @@ def ciz_is(is_id, istek):
     except Exception as e:  # noqa: BLE001
         print("Çizim hatası:", repr(e), flush=True)
         CIZIMLER[is_id] = {"durum": "hata", "hata": "Çizerken hata: " + str(e)[:150], "zaman": time.time()}
-    # Alınmayan sonuçlar 10 dk sonra silinir
-    for k in [k for k, v in CIZIMLER.items() if time.time() - v.get("zaman", time.time()) > 600]:
+    if CIZIMLER.get(is_id, {}).get("durum") == "hata":
+        threading.Thread(target=bildir, args=({"is": is_id, "durum": "hata"},), daemon=True).start()
+    # Alınmayan sonuçlar 60 dk sonra silinir (telefon arka plandayken kaybolmasın)
+    for k in [k for k, v in CIZIMLER.items() if v.get("durum") in ("bitti", "hata")
+              and time.time() - v.get("zaman", time.time()) > 3600]:
         CIZIMLER.pop(k, None)
 
 
@@ -652,7 +690,8 @@ class Isleyici(BaseHTTPRequestHandler):
             sira = sum(1 for v in CIZIMLER.values() if v.get("durum") == "sirada")
             return self._json(200, {"hazir": True, "mesgul": KILIT.locked(), "simdi": simdi, "sira": sira,
                                     "modeller": ["turbo", "sd15", "sdxl", "anima"],
-                                    "yuklu": list(pipes), "lora_sayisi": len(LORALAR), "sdxl": XL, "anima": ANIMA})
+                                    "yuklu": list(pipes), "lora_sayisi": len(LORALAR), "sdxl": XL, "anima": ANIMA,
+                                    "vapid": VAPID_ACIK})
         if not yetkili(self.headers.get("Authorization")):
             return self._json(401, {"hata": "Token geçersiz veya bu repoya yazma yetkisi yok"})
         if yol == "/lora/liste":
@@ -662,8 +701,6 @@ class Isleyici(BaseHTTPRequestHandler):
             d = CIZIMLER.get(is_id)
             if not d:
                 return self._json(404, {"durum": "yok", "hata": "Çizim bulunamadı"})
-            if d["durum"] in ("bitti", "hata"):
-                CIZIMLER.pop(is_id, None)  # resim teslim edildi, sunucuda tutulmaz
             cevap = dict(d)
             if d["durum"] == "sirada":
                 cevap["simdi"] = {"model": SIMDI["model"], "sn": round(time.time() - SIMDI["bas"])} if SIMDI else None
@@ -685,6 +722,16 @@ class Isleyici(BaseHTTPRequestHandler):
                 CIZIMLER[is_id] = {"durum": "sirada", "zaman": time.time()}
                 threading.Thread(target=ciz_is, args=(is_id, istek), daemon=True).start()
                 return self._json(200, {"is": is_id})
+            if yol == "/ciz/teslim":
+                # Tarayıcı resmi kaydetti: sunucudaki kopya silinir
+                CIZIMLER.pop(str(self._govde_json().get("is", "")), None)
+                return self._json(200, {"tamam": True})
+            if yol == "/bildirim/abone":
+                abone = self._govde_json()
+                if not str(abone.get("endpoint", "")).startswith("https://"):
+                    raise ValueError("Geçersiz abonelik")
+                ABONELER[abone["endpoint"]] = abone
+                return self._json(200, {"tamam": True})
             if yol == "/ciz/iptal":
                 is_id = str(self._govde_json().get("is", ""))
                 if is_id in CIZIMLER:
