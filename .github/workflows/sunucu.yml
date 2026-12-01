@@ -23,6 +23,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      COMFY_SURUM: 3b9177116cf537d4b31b5d09662743767dc60fa6
     steps:
       - uses: actions/checkout@v4
 
@@ -55,6 +56,34 @@ jobs:
         with:
           path: ~/venv
           key: ${{ steps.venv.outputs.cache-primary-key }}
+
+      - name: ComfyUI önbelleği (Anima için)
+        id: comfy
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/ComfyUI
+            ~/venv-comfy
+          key: comfy-${{ env.COMFY_SURUM }}-${{ steps.py.outputs.python-version }}
+
+      - name: ComfyUI kur
+        if: steps.comfy.outputs.cache-hit != 'true'
+        run: |
+          git clone -q https://github.com/comfyanonymous/ComfyUI ~/ComfyUI
+          git -C ~/ComfyUI checkout -q $COMFY_SURUM
+          python -m venv ~/venv-comfy
+          ~/venv-comfy/bin/pip install -q --upgrade pip
+          ~/venv-comfy/bin/pip install -q torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          ~/venv-comfy/bin/pip install -q -r ~/ComfyUI/requirements.txt
+
+      - name: ComfyUI önbelleğe kaydet
+        if: steps.comfy.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/ComfyUI
+            ~/venv-comfy
+          key: ${{ steps.comfy.outputs.cache-primary-key }}
 
       - name: Model önbelleği
         id: model
@@ -117,7 +146,9 @@ jobs:
       - name: Deneme
         if: inputs.test_lora != ''
         run: |
+          bash comfy_baslat.sh
           ~/venv/bin/python sunucu.py --test "${{ inputs.test_lora }}"
+          tail -40 comfy.log
           free -g
 
       - name: Tünel aracını indir

@@ -5,6 +5,7 @@ Modeller:
   sd15  : SD 1.5 + LCM-LoRA, 2-8 adım. SD 1.5 LoRA'ları buna takılır.
   sdxl  : Illustrious-XL v0.1 + DMD2, 2-8 adım, yavaş. SDXL/Illustrious/Pony LoRA'ları buna takılır.
           Sunucu açılınca arka planda repodan indirilir.
+  anima : Anima-Turbo v1.1 (CircleStone Labs, 2B), ComfyUI ile çalışır, 8 adım. Anima LoRA'ları buna takılır.
 
 Giriş: İstek GitHub token'ı ile gelir; token bu repoya yazma (push) yetkisine sahipse
 kabul edilir. Token kaydedilmez, sadece hash'i 10 dk bellekte tutulur.
@@ -63,7 +64,9 @@ DT = torch.bfloat16 if (bf16_var() and os.environ.get("FP32") != "1") else torch
 YB = DT == torch.bfloat16
 # Bellekte tahmini yer (GB). Bütçe aşılırsa eski model bellekten atılır.
 # SDXL her zaman bf16 (32 bit'te ~14 GB tutar, sığmaz).
-BOYUT_GB = {"turbo": 2.9 if YB else 5.4, "sd15": 3.6 if YB else 6.0, "sdxl": 7.3}
+BOYUT_GB = {"turbo": 2.9 if YB else 5.4, "sd15": 3.6 if YB else 6.0, "sdxl": 7.3, "anima": 7.0}
+COMFY = "http://127.0.0.1:8188"
+COMFY_CIKTI = os.environ.get("COMFY_CIKTI", "/tmp/comfy_cikti")
 BUTCE = ram_gb() - 1.5
 print(f"RAM: {ram_gb():.1f} GB, hesap: {'bf16' if YB else 'fp32'}", flush=True)
 
@@ -72,12 +75,14 @@ BOYUTLAR = {
     "turbo": {"kare": (512, 512), "dikey": (512, 768), "yatay": (768, 512)},
     "sd15": {"kare": (512, 512), "dikey": (512, 768), "yatay": (768, 512)},
     "sdxl": {"kare": (768, 768), "dikey": (640, 896), "yatay": (896, 640)},
+    "anima": {"kare": (768, 768), "dikey": (640, 896), "yatay": (896, 640)},
 }
-ADIM = {"turbo": (1, 4, 1), "sd15": (2, 8, 4), "sdxl": (2, 8, 4)}  # min, max, varsayılan
-REHBER = {"turbo": 0.0, "sd15": 1.0, "sdxl": 0.0}
-MODEL_ICIN = {"sd1": "sd15", "sd2": "turbo", "sdxl": "sdxl"}
+ADIM = {"turbo": (1, 4, 1), "sd15": (2, 8, 4), "sdxl": (2, 8, 4), "anima": (4, 12, 8)}  # min, max, varsayılan
+REHBER = {"turbo": 0.0, "sd15": 1.0, "sdxl": 0.0, "anima": 1.0}
+MODEL_ICIN = {"sd1": "sd15", "sd2": "turbo", "sdxl": "sdxl", "anima": "anima"}
 pipes = {}
 XL = {"durum": "bekliyor", "mesaj": ""}
+ANIMA = {"durum": "bekliyor", "mesaj": ""}
 
 
 # ---------------------------------------------------------------- modeller
@@ -109,18 +114,108 @@ def yukle(tur):
     return p
 
 
+def comfy_istek(yol, veri=None, zaman=30):
+    req = urllib.request.Request(COMFY + yol, data=None if veri is None else json.dumps(veri).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=zaman) as r:
+        govde = r.read()
+    try:
+        return json.loads(govde or b"{}")
+    except ValueError:
+        return govde
+
+
 def pipe_al(tur):
     """KILIT içindeyken çağrılır."""
     if tur not in pipes:
         if tur == "sdxl" and XL["durum"] != "hazir":
             raise ValueError("SDXL hazır değil: " + (XL["mesaj"] or "repodan iniyor, biraz bekle"))
+        if tur == "anima" and ANIMA["durum"] != "hazir":
+            raise ValueError("Anima hazır değil: " + (ANIMA["mesaj"] or "repodan iniyor, biraz bekle"))
         while pipes and sum(BOYUT_GB[x] for x in pipes) + BOYUT_GB[tur] > BUTCE:
             atilan = next(iter(pipes))
             del pipes[atilan]
+            if atilan == "anima":
+                try:
+                    comfy_istek("/free", {"unload_models": True, "free_memory": True})
+                except Exception:  # noqa: BLE001
+                    pass
             gc.collect()
             print(f"Bellek için bırakıldı: {atilan}", flush=True)
-        pipes[tur] = yukle(tur)
+        pipes[tur] = "comfy" if tur == "anima" else yukle(tur)
     return pipes[tur]
+
+
+def anima_hazirla():
+    """Anima dosyalarını repodan indirir, ComfyUI'nin açılmasını bekler (arka planda)."""
+    if not os.path.isdir("model_anima/diffusion_models"):
+        ANIMA.update(durum="iniyor", mesaj="repodan iniyor (1-2 dk)")
+        r = subprocess.run(["bash", "anima_getir.sh"], capture_output=True, text=True)
+        if r.returncode != 0:
+            ANIMA.update(durum="yok", mesaj="Anima repoda kurulu değil (anima-kur workflow'unu çalıştır)"
+                         if r.returncode == 2 else "Anima indirilemedi")
+            print("Anima indirilemedi:", r.stdout[-300:], r.stderr[-300:], flush=True)
+            return
+    ANIMA.update(durum="iniyor", mesaj="ComfyUI açılıyor")
+    for _ in range(150):
+        try:
+            comfy_istek("/system_stats", zaman=5)
+            ANIMA.update(durum="hazir", mesaj="")
+            print("Anima hazır", flush=True)
+            return
+        except Exception:  # noqa: BLE001
+            time.sleep(2)
+    ANIMA.update(durum="yok", mesaj="ComfyUI açılamadı")
+
+
+def anima_ciz(prompt, adim, w, h, tohum, lora, agirlik):
+    """ComfyUI'ye iş gönderir, resmi alır, ComfyUI'nin diske yazdığı kopyayı hemen siler."""
+    model = ["1", 0]
+    wf = {
+        "1": {"class_type": "UNETLoader", "inputs": {"unet_name": "anima-turbo-v1.1.safetensors", "weight_dtype": "default"}},
+        "2": {"class_type": "CLIPLoader", "inputs": {"clip_name": "qwen_3_06b_base.safetensors", "type": "stable_diffusion"}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": "qwen_image_vae.safetensors"}},
+        "4": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["2", 0]}},
+        "5": {"class_type": "CLIPTextEncode", "inputs": {"text": "", "clip": ["2", 0]}},
+        "6": {"class_type": "EmptyLatentImage", "inputs": {"width": w, "height": h, "batch_size": 1}},
+        "8": {"class_type": "VAEDecode", "inputs": {"samples": ["7", 0], "vae": ["3", 0]}},
+        "9": {"class_type": "SaveImage", "inputs": {"images": ["8", 0], "filename_prefix": "ceyo"}},
+    }
+    if lora:
+        wf["10"] = {"class_type": "LoraLoaderModelOnly",
+                    "inputs": {"model": ["1", 0], "lora_name": lora + ".safetensors", "strength_model": agirlik}}
+        model = ["10", 0]
+    wf["7"] = {"class_type": "KSampler", "inputs": {
+        "model": model, "positive": ["4", 0], "negative": ["5", 0], "latent_image": ["6", 0],
+        "seed": tohum, "steps": adim, "cfg": 1.0, "sampler_name": "euler", "scheduler": "simple", "denoise": 1.0}}
+    try:
+        pid = comfy_istek("/prompt", {"prompt": wf, "client_id": "ceyo"})["prompt_id"]
+    except urllib.error.HTTPError as e:
+        print("ComfyUI reddetti:", e.read()[:500], flush=True)
+        raise ValueError("Anima isteği reddedildi") from e
+    for _ in range(1800):
+        time.sleep(1)
+        gecmis = comfy_istek("/history/" + pid).get(pid)
+        if not gecmis:
+            continue
+        durum = gecmis.get("status", {})
+        if durum.get("status_str") == "error":
+            print("ComfyUI hata:", json.dumps(durum.get("messages", []))[-800:], flush=True)
+            raise ValueError("Anima çizerken hata verdi")
+        resimler = gecmis.get("outputs", {}).get("9", {}).get("images", [])
+        if resimler:
+            bilgi = resimler[0]
+            yol = os.path.join(COMFY_CIKTI, bilgi.get("subfolder", ""), bilgi["filename"])
+            with open(yol, "rb") as f:
+                veri = f.read()
+            os.remove(yol)  # resim sunucuda kalmaz
+            try:
+                comfy_istek("/history", {"delete": [pid]})
+            except Exception:  # noqa: BLE001
+                pass
+            from PIL import Image
+            return Image.open(io.BytesIO(veri)).convert("RGB")
+    raise ValueError("Anima çok uzun sürdü")
 
 
 def xl_hazirla():
@@ -160,6 +255,10 @@ def taban_bul(yol):
             return "sdxl"
         if "flux" in bm or any(("single_blocks" in k or "double_blocks" in k or "single_transformer" in k) for k in keys):
             return "flux"
+        if "anima" in bm or "cosmos" in bm or any(
+                ("cross_attn" in k and ("k_proj" in k or "q_proj" in k) and "blocks" in k) or "llm_adapter" in k
+                for k in keys):
+            return "anima"
         for k in keys:
             if "attn2" in k and "to_k" in k and any(x in k for x in ("lora_down", "lora_A", "lora.down")):
                 n = f.get_slice(k).get_shape()[-1]
@@ -201,7 +300,7 @@ def lora_kaydet(ad, yol, tetik="", kaynak=""):
     if not tetik.strip():
         tetik = tetik_bul(yol)
     bilgi = {
-        "ad": ad, "taban": taban if taban in ("sd2", "sdxl") else "sd1", "tetik": tetik.strip()[:200],
+        "ad": ad, "taban": taban if taban in ("sd2", "sdxl", "anima") else "sd1", "tetik": tetik.strip()[:200],
         "mb": round(os.path.getsize(yol) / 1e6, 1), "kaynak": kaynak,
     }
     with open(os.path.join(LORA_DIR, ad + ".json"), "w") as f:
@@ -241,7 +340,7 @@ def loralari_oku():
                 LORALAR[ad] = json.load(f)
         except Exception:  # noqa: BLE001
             t = taban_bul(yol)
-            LORALAR[ad] = {"ad": ad, "taban": t if t in ("sd2", "sdxl") else "sd1", "tetik": tetik_bul(yol),
+            LORALAR[ad] = {"ad": ad, "taban": t if t in ("sd2", "sdxl", "anima") else "sd1", "tetik": tetik_bul(yol),
                            "mb": round(os.path.getsize(yol) / 1e6, 1), "kaynak": ""}
     print(f"{len(LORALAR)} LoRA bulundu", flush=True)
 
@@ -265,7 +364,7 @@ def link_coz(url, civitai_anahtar=""):
         if not sv:
             raise ValueError("Civitai'de sürüm bulunamadı")
         base = (sv.get("baseModel") or "").lower()
-        if "flux" in base or "sd 3" in base or "hunyuan" in base or "wan" in base:
+        if "flux" in base or "sd 3" in base or "hunyuan" in base or "wan" in base or "qwen" in base:
             raise ValueError(f"Bu LoRA '{sv.get('baseModel')}' için, burada çalışmaz. SD 1.5 ya da SDXL/Illustrious olanı seç.")
         url = sv.get("downloadUrl") or f"https://civitai.com/api/download/models/{sv['id']}"
         ad = d.get("name", "")
@@ -360,7 +459,7 @@ def ciz(istek, basladi=None):
     if bilgi:
         tur = MODEL_ICIN.get(bilgi["taban"], "sd15")
     else:
-        tur = istek.get("model") if istek.get("model") in ("sd15", "sdxl") else "turbo"
+        tur = istek.get("model") if istek.get("model") in ("sd15", "sdxl", "anima") else "turbo"
     amin, amax, avars = ADIM[tur]
     try:
         adim = max(amin, min(amax, int(istek.get("adim", avars))))
@@ -384,6 +483,16 @@ def ciz(istek, basladi=None):
             basladi()
         t = time.time()
         p = pipe_al(tur)
+        if tur == "anima":
+            img = anima_ciz(prompt, adim, w, h, tohum, lora if bilgi else None, agirlik)
+            sure = time.time() - t
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=92)
+            return {
+                "resim": "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode(),
+                "sure": round(sure, 2), "tohum": tohum, "adim": adim, "boyut": f"{w}x{h}",
+                "model": tur, "lora": lora, "prompt": prompt, "zaman": time.time(),
+            }
         isimler, gucler = [], []
         if bilgi:
             if lora not in p._loralar:
@@ -492,8 +601,8 @@ class Isleyici(BaseHTTPRequestHandler):
     def do_GET(self):
         yol = urllib.parse.urlparse(self.path).path
         if yol == "/durum":
-            return self._json(200, {"hazir": True, "mesgul": KILIT.locked(), "modeller": ["turbo", "sd15", "sdxl"],
-                                    "yuklu": list(pipes), "lora_sayisi": len(LORALAR), "sdxl": XL})
+            return self._json(200, {"hazir": True, "mesgul": KILIT.locked(), "modeller": ["turbo", "sd15", "sdxl", "anima"],
+                                    "yuklu": list(pipes), "lora_sayisi": len(LORALAR), "sdxl": XL, "anima": ANIMA})
         if not yetkili(self.headers.get("Authorization")):
             return self._json(401, {"hata": "Token geçersiz veya bu repoya yazma yetkisi yok"})
         if yol == "/lora/liste":
@@ -587,6 +696,7 @@ class Isleyici(BaseHTTPRequestHandler):
 def baslangic():
     loralari_oku()
     threading.Thread(target=xl_hazirla, daemon=True).start()
+    threading.Thread(target=anima_hazirla, daemon=True).start()
     with KILIT:
         p = pipe_al("turbo")
         t = time.time()
@@ -598,15 +708,17 @@ def test(arg):
     """Sunucusuz deneme. arg: 'hiz' ya da LoRA linki (test_lora olarak eklenip sonra silinir)."""
     baslangic()
     for _ in range(200):
-        if XL["durum"] not in ("bekliyor", "iniyor"):
+        if XL["durum"] not in ("bekliyor", "iniyor") and ANIMA["durum"] not in ("bekliyor", "iniyor"):
             break
         time.sleep(3)
-    print("SDXL:", XL, flush=True)
+    print("SDXL:", XL, "ANIMA:", ANIMA, flush=True)
     istekler = [{"prompt": "a red car"}]
-    if XL["durum"] == "hazir":
+    if ANIMA["durum"] == "hazir":
+        istekler += [{"prompt": "1girl, red hair, smile, school uniform", "model": "anima"},
+                     {"prompt": "1girl, red hair, smile, school uniform", "model": "anima"},
+                     {"prompt": "1girl, blue hair, smile", "model": "anima", "boyut": "kare", "adim": 6}]
+    if XL["durum"] == "hazir" and os.environ.get("TEST_XL") == "1":
         istekler += [{"prompt": "1girl, red hair, smile", "model": "sdxl"}, {"prompt": "1girl, red hair, smile", "model": "sdxl"}]
-    for ad in LORALAR:
-        istekler.append({"prompt": "smile, simple background", "lora": ad, "agirlik": 0.9})
     if arg.startswith("http"):
         ekle_is("t", arg, "test_lora", "", "")
         print("Ekleme:", ISLER["t"], flush=True)

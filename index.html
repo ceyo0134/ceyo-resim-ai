@@ -81,6 +81,7 @@
             <option value="turbo">Turbo (en hızlı)</option>
             <option value="sd15">SD 1.5 (LoRA uyumlu)</option>
             <option value="sdxl">SDXL Illustrious (anime, yavaş)</option>
+            <option value="anima">Anima Turbo (anime, yeni)</option>
           </select>
         </div>
         <div>
@@ -132,7 +133,7 @@
         <button id="loraDosyaBtn" class="ikincil" disabled>Dosyadan yükle</button>
       </div>
       <input id="loraDosya" type="file" accept=".safetensors" class="gizli">
-      <div class="kucuk" style="margin-top:6px"><b>SD 1.5</b> ve <b>SDXL / Illustrious / Pony</b> LoRA'ları çalışır (Flux çalışmaz). Model kendisi seçilir. Dosyadan yüklemede sınır ~100 MB.</div>
+      <div class="kucuk" style="margin-top:6px"><b>SD 1.5</b>, <b>SDXL / Illustrious / Pony</b> ve <b>Anima</b> LoRA'ları çalışır (Flux çalışmaz). Model kendisi seçilir. Dosyadan yüklemede sınır ~100 MB.</div>
       <div id="loraDurum" class="kucuk" style="margin-top:6px"></div>
       <div id="loraListe" style="margin-top:10px"></div>
     </div>
@@ -168,15 +169,16 @@
 
   const $ = id => document.getElementById(id);
   let TOKEN = "", sunucuUrl = "", aktifRun = null, dongu = null, gecmis = [], loralar = [], oncekiAcik = false;
-  const ADIMLAR = { turbo: [1, 4, 1], sd15: [2, 8, 4], sdxl: [2, 8, 4] };
+  const ADIMLAR = { turbo: [1, 4, 1], sd15: [2, 8, 4], sdxl: [2, 8, 4], anima: [4, 12, 8] };
   const BOYUT_YAZI = {
     turbo: ["Kare 512×512", "Dikey 512×768", "Yatay 768×512"],
     sd15: ["Kare 512×512", "Dikey 512×768", "Yatay 768×512"],
-    sdxl: ["Kare 768×768", "Dikey 640×896", "Yatay 896×640"]
+    sdxl: ["Kare 768×768", "Dikey 640×896", "Yatay 896×640"],
+    anima: ["Kare 768×768", "Dikey 640×896", "Yatay 896×640"]
   };
-  const TABAN_MODEL = { sd1: "sd15", sd2: "turbo", sdxl: "sdxl" };
-  const TABAN_YAZI = { sd1: "SD 1.5", sd2: "Turbo", sdxl: "SDXL" };
-  const MODEL_YAZI = { turbo: "Turbo", sd15: "SD 1.5", sdxl: "SDXL" };
+  const TABAN_MODEL = { sd1: "sd15", sd2: "turbo", sdxl: "sdxl", anima: "anima" };
+  const TABAN_YAZI = { sd1: "SD 1.5", sd2: "Turbo", sdxl: "SDXL", anima: "Anima" };
+  const MODEL_YAZI = { turbo: "Turbo", sd15: "SD 1.5", sdxl: "SDXL", anima: "Anima" };
   let sdxlDurum = null;
 
   const depo = {
@@ -353,7 +355,8 @@
               sunucuUrl = durum.url;
               const dk = Math.round((Date.now() - new Date(run.run_started_at || run.created_at)) / 60000);
               sdxlDurum = pd.sdxl || null;
-              const xl = sdxlDurum && sdxlDurum.durum !== "hazir" ? ` · SDXL: ${sdxlDurum.mesaj || sdxlDurum.durum}` : "";
+              let xl = sdxlDurum && sdxlDurum.durum !== "hazir" ? ` · SDXL: ${sdxlDurum.mesaj || sdxlDurum.durum}` : "";
+              if (pd.anima && pd.anima.durum !== "hazir") xl += ` · Anima: ${pd.anima.mesaj || pd.anima.durum}`;
               durumGoster("acik", "Açık", `${pd.mesgul ? "Şu an çiziyor · " : ""}${dk} dk'dır açık (en fazla ~5,8 saat)${xl}`);
               return;
             }

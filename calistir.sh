@@ -20,6 +20,7 @@ durum_yaz() {
 }
 
 echo "İşlemci çekirdeği: $(nproc), RAM: $(free -g | awk '/Mem/{print $2}') GB"
+bash comfy_baslat.sh
 ~/venv/bin/python sunucu.py > sunucu.log 2>&1 &
 SPID=$!
 TPID=""
