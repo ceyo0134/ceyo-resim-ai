@@ -37,6 +37,9 @@
   .bilgi { margin-top:8px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; }
   .galeri { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
   .galeri img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; cursor:pointer; }
+  .lora-satir { display:flex; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--cizgi); }
+  .lora-satir .ad { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+  .lora-satir button { padding:6px 10px; font-size:13px; }
   .hata { color:var(--kirmizi); font-size:14px; margin-top:8px; min-height:1em; }
   .yukleniyor { height:4px; border-radius:4px; background:linear-gradient(90deg,transparent,var(--vurgu),transparent); background-size:200% 100%; animation:kay 1s linear infinite; margin-top:10px; }
   @keyframes kay { from { background-position:200% 0; } to { background-position:-200% 0; } }
@@ -73,6 +76,22 @@
       <textarea id="prompt" placeholder="Ne çizeyim? (İngilizce daha iyi çalışır: a red sports car at night, neon city, rain)"></textarea>
       <div class="ayar">
         <div>
+          <label>Model</label>
+          <select id="model">
+            <option value="turbo">Turbo (en hızlı)</option>
+            <option value="sd15">SD 1.5 (LoRA uyumlu)</option>
+          </select>
+        </div>
+        <div>
+          <label>LoRA</label>
+          <select id="loraSec"><option value="">Yok</option></select>
+        </div>
+        <div id="agirlikKutu" class="gizli" style="grid-column:1 / -1">
+          <label>LoRA gücü: <b id="agirlikYazi">0.8</b></label>
+          <input id="agirlik" type="range" min="0.1" max="1.5" step="0.05" value="0.8" style="padding:0">
+          <div id="tetikYazi" class="kucuk"></div>
+        </div>
+        <div>
           <label>Boyut</label>
           <select id="boyut">
             <option value="kare">Kare 512×512</option>
@@ -81,7 +100,7 @@
           </select>
         </div>
         <div>
-          <label>Adım: <b id="adimYazi">1</b> (çok = daha detaylı, yavaş)</label>
+          <label>Adım: <b id="adimYazi">1</b> (çok = detaylı ama yavaş)</label>
           <input id="adim" type="range" min="1" max="4" value="1" style="padding:0">
         </div>
         <div>
@@ -95,6 +114,26 @@
       <button id="cizBtn" style="width:100%;margin-top:12px" disabled>Çiz</button>
       <div id="cizYuk" class="yukleniyor gizli"></div>
       <div id="cizHata" class="hata"></div>
+    </div>
+
+    <div class="kart">
+      <div style="font-weight:600;margin-bottom:8px">LoRA ekle</div>
+      <input id="loraUrl" placeholder="Civitai / Hugging Face linki">
+      <div class="ayar">
+        <div><label>Ad (boş = otomatik)</label><input id="loraAd" placeholder="otomatik"></div>
+        <div><label>Tetik kelime (boş = otomatik)</label><input id="loraTetik" placeholder="ör. pixel art"></div>
+      </div>
+      <details style="margin-top:8px"><summary class="kucuk">Civitai API anahtarı (bazı LoRA'lar istiyor)</summary>
+        <input id="civAnahtar" type="password" placeholder="civitai.com → Account settings → API Keys" style="margin-top:6px">
+      </details>
+      <div class="satir" style="margin-top:10px">
+        <button id="loraEkleBtn" disabled>Linkten ekle</button>
+        <button id="loraDosyaBtn" class="ikincil" disabled>Dosyadan yükle</button>
+      </div>
+      <input id="loraDosya" type="file" accept=".safetensors" class="gizli">
+      <div class="kucuk" style="margin-top:6px">Sadece <b>SD 1.5</b> LoRA'ları çalışır (SDXL, Pony, Flux çalışmaz). Dosyadan yüklemede sınır ~100 MB.</div>
+      <div id="loraDurum" class="kucuk" style="margin-top:6px"></div>
+      <div id="loraListe" style="margin-top:10px"></div>
     </div>
 
     <div id="sonuc" class="kart gizli">
@@ -124,7 +163,8 @@
   const WF = "sunucu.yml";
 
   const $ = id => document.getElementById(id);
-  let TOKEN = "", sunucuUrl = "", aktifRun = null, dongu = null, gecmis = [];
+  let TOKEN = "", sunucuUrl = "", aktifRun = null, dongu = null, gecmis = [], loralar = [], oncekiAcik = false;
+  const ADIMLAR = { turbo: [1, 4, 1], sd15: [2, 8, 4] };
 
   const depo = {
     al() { try { return sessionStorage.getItem("ceyoTok") || localStorage.getItem("ceyoTok") || ""; } catch { return ""; } },
@@ -172,6 +212,109 @@
     $("acBtn").classList.toggle("gizli", calisiyor);
     $("kapatBtn").classList.toggle("gizli", !calisiyor);
     $("cizBtn").disabled = !acik;
+    $("loraEkleBtn").disabled = !acik;
+    $("loraDosyaBtn").disabled = !acik;
+    if (acik && !oncekiAcik) loraListele();
+    oncekiAcik = acik;
+  }
+
+  // ---------- LoRA
+  async function sunucu(yol, ayar = {}) {
+    const r = await fetch(sunucuUrl + yol, { ...ayar, headers: { "Authorization": "token " + TOKEN, ...(ayar.headers || {}) } });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.hata || ("Hata " + r.status));
+    return d;
+  }
+
+  async function loraListele() {
+    if (!sunucuUrl) return;
+    try {
+      loralar = (await sunucu("/lora/liste")).loralar || [];
+    } catch (e) { $("loraDurum").textContent = e.message; return; }
+    const sec = $("loraSec"), eski = sec.value;
+    sec.innerHTML = '<option value="">Yok</option>';
+    loralar.forEach(l => {
+      const o = document.createElement("option");
+      o.value = l.ad; o.textContent = l.ad + (l.taban === "sd2" ? " (Turbo)" : " (SD 1.5)");
+      sec.appendChild(o);
+    });
+    if (loralar.some(l => l.ad === eski)) sec.value = eski;
+    const liste = $("loraListe"); liste.innerHTML = "";
+    if (!loralar.length) { liste.innerHTML = '<div class="kucuk">Henüz LoRA yok.</div>'; }
+    loralar.forEach(l => {
+      const satir = document.createElement("div"); satir.className = "lora-satir";
+      const ad = document.createElement("div"); ad.className = "ad";
+      ad.innerHTML = "<b></b><div class='kucuk'></div>";
+      ad.querySelector("b").textContent = l.ad;
+      ad.querySelector(".kucuk").textContent = `${l.taban === "sd2" ? "Turbo" : "SD 1.5"} · ${l.mb} MB` + (l.tetik ? " · tetik: " + l.tetik : "");
+      const tb = document.createElement("button"); tb.className = "ikincil"; tb.textContent = "Tetik";
+      tb.onclick = async () => {
+        const yeni = prompt("Tetik kelime(ler):", l.tetik || "");
+        if (yeni === null) return;
+        try { await sunucu("/lora/tetik", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ad: l.ad, tetik: yeni }) }); loraListele(); }
+        catch (e) { $("loraDurum").textContent = e.message; }
+      };
+      const sb = document.createElement("button"); sb.className = "kirmizi"; sb.textContent = "Sil";
+      sb.onclick = async () => {
+        if (!confirm(l.ad + " silinsin mi?")) return;
+        try { await sunucu("/lora/sil", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ad: l.ad }) }); loraListele(); }
+        catch (e) { $("loraDurum").textContent = e.message; }
+      };
+      satir.append(ad, tb, sb); liste.appendChild(satir);
+    });
+    loraSecildi();
+  }
+
+  function loraSecildi() {
+    const l = loralar.find(x => x.ad === $("loraSec").value);
+    $("agirlikKutu").classList.toggle("gizli", !l);
+    $("model").disabled = !!l;
+    if (l) {
+      $("model").value = l.taban === "sd2" ? "turbo" : "sd15";
+      $("tetikYazi").textContent = l.tetik ? "Tetik kelime otomatik eklenir: " + l.tetik : "Tetik kelime yok (gerekirse 'Tetik' ile ekle).";
+    }
+    modelDegisti();
+  }
+
+  function modelDegisti() {
+    const [mn, mx, vs] = ADIMLAR[$("model").value];
+    const a = $("adim");
+    if (+a.min !== mn || +a.max !== mx) { a.min = mn; a.max = mx; a.value = vs; }
+    $("adimYazi").textContent = a.value;
+  }
+
+  async function loraEkle() {
+    const url = $("loraUrl").value.trim();
+    if (!url) { $("loraDurum").textContent = "Link yapıştır."; return; }
+    $("loraEkleBtn").disabled = true;
+    try {
+      const d = await sunucu("/lora/ekle", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, ad: $("loraAd").value.trim(), tetik: $("loraTetik").value.trim(), civitai_anahtar: $("civAnahtar").value.trim() }) });
+      for (let i = 0; i < 300; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        const is = await sunucu("/lora/is/" + d.is);
+        $("loraDurum").textContent = is.mesaj;
+        if (is.durum === "bitti") { $("loraUrl").value = $("loraAd").value = $("loraTetik").value = ""; await loraListele(); if (is.lora) { $("loraSec").value = is.lora.ad; loraSecildi(); } break; }
+        if (is.durum !== "calisiyor") break;
+      }
+    } catch (e) { $("loraDurum").textContent = e.message; }
+    finally { $("loraEkleBtn").disabled = !sunucuUrl; }
+  }
+
+  async function loraYukle(dosya) {
+    if (!dosya) return;
+    if (dosya.size > 100e6) { $("loraDurum").textContent = "Dosya 100 MB'tan büyük; linkten ekle."; return; }
+    $("loraDosyaBtn").disabled = true;
+    $("loraDurum").textContent = "Yükleniyor... (" + (dosya.size / 1e6).toFixed(1) + " MB)";
+    try {
+      const ad = $("loraAd").value.trim() || dosya.name;
+      const d = await sunucu(`/lora/yukle?ad=${encodeURIComponent(ad)}&tetik=${encodeURIComponent($("loraTetik").value.trim())}`,
+        { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: dosya });
+      $("loraDurum").textContent = "Eklendi: " + d.lora.ad;
+      $("loraAd").value = $("loraTetik").value = "";
+      await loraListele(); $("loraSec").value = d.lora.ad; loraSecildi();
+    } catch (e) { $("loraDurum").textContent = e.message; }
+    finally { $("loraDosyaBtn").disabled = !sunucuUrl; $("loraDosya").value = ""; }
   }
 
   async function durumKontrol() {
@@ -254,6 +397,7 @@
         headers: { "Authorization": "token " + TOKEN, "Content-Type": "application/json" },
         body: JSON.stringify({
           prompt, adim: +$("adim").value, boyut: $("boyut").value,
+          model: $("model").value, lora: $("loraSec").value || null, agirlik: +$("agirlik").value,
           tohum: $("tohum").value.trim() || null, kalite: $("kalite").checked
         })
       });
@@ -263,7 +407,7 @@
       $("sonucImg").src = d.resim;
       $("indir").href = d.resim;
       $("indir").download = "ceyo-" + d.tohum + ".jpg";
-      $("sonucBilgi").textContent = `${d.boyut} · ${d.adim} adım · tohum ${d.tohum} · çizim ${d.sure} sn (toplam ${toplam} sn)`;
+      $("sonucBilgi").textContent = `${d.model === "sd15" ? "SD 1.5" : "Turbo"}${d.lora ? " + " + d.lora : ""} · ${d.boyut} · ${d.adim} adım · tohum ${d.tohum} · çizim ${d.sure} sn (toplam ${toplam} sn)`;
       $("sonuc").classList.remove("gizli");
       gecmis.unshift(d);
       galeriCiz();
@@ -295,6 +439,12 @@
   $("cizBtn").onclick = ciz;
   $("prompt").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) ciz(); });
   $("adim").oninput = () => { $("adimYazi").textContent = $("adim").value; };
+  $("model").onchange = modelDegisti;
+  $("loraSec").onchange = loraSecildi;
+  $("agirlik").oninput = () => { $("agirlikYazi").textContent = $("agirlik").value; };
+  $("loraEkleBtn").onclick = loraEkle;
+  $("loraDosyaBtn").onclick = () => $("loraDosya").click();
+  $("loraDosya").onchange = e => loraYukle(e.target.files[0]);
   $("cikisBtn").onclick = () => {
     depo.sil(); TOKEN = ""; sunucuUrl = ""; clearInterval(dongu);
     $("anaEkran").classList.add("gizli"); $("girisKart").classList.remove("gizli");

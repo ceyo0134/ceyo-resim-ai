@@ -2,6 +2,11 @@ name: sunucu
 
 on:
   workflow_dispatch:
+    inputs:
+      test_lora:
+        description: "Deneme için LoRA linki (boş = normal sunucu)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -16,6 +21,7 @@ jobs:
     timeout-minutes: 350
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -56,7 +62,7 @@ jobs:
 
       - name: Modeli getir
         if: steps.model.outputs.cache-hit != 'true'
-        run: bash model_getir.sh
+        run: bash model_getir.sh model model turbo
 
       - name: Modeli önbelleğe kaydet
         if: steps.model.outputs.cache-hit != 'true'
@@ -65,10 +71,39 @@ jobs:
           path: model
           key: model-sdturbo-taesd-v1
 
+      - name: SD 1.5 önbelleği
+        id: model15
+        uses: actions/cache/restore@v4
+        with:
+          path: model15
+          key: model-sd15-lcm-v1
+
+      - name: SD 1.5 getir
+        if: steps.model15.outputs.cache-hit != 'true'
+        run: bash model_getir.sh model-sd15 model15 sd15
+
+      - name: SD 1.5 önbelleğe kaydet
+        if: steps.model15.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: model15
+          key: model-sd15-lcm-v1
+
+      - name: LoRA'ları getir
+        run: |
+          mkdir -p loralar
+          gh release download loralar -D loralar --clobber 2>/dev/null && ls -la loralar || echo "Henüz LoRA yok"
+
+      - name: Deneme
+        if: inputs.test_lora != ''
+        run: ~/venv/bin/python sunucu.py --test "${{ inputs.test_lora }}"
+
       - name: Tünel aracını indir
+        if: inputs.test_lora == ''
         run: |
           curl -sL -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
           chmod +x cloudflared
 
       - name: Sunucu açık
+        if: inputs.test_lora == ''
         run: bash calistir.sh
