@@ -75,9 +75,9 @@ BOYUTLAR = {
     "turbo": {"kare": (512, 512), "dikey": (512, 768), "yatay": (768, 512)},
     "sd15": {"kare": (512, 512), "dikey": (512, 768), "yatay": (768, 512)},
     "sdxl": {"kare": (768, 768), "dikey": (640, 896), "yatay": (896, 640)},
-    "anima": {"kare": (768, 768), "dikey": (640, 896), "yatay": (896, 640)},
+    "anima": {"kare": (640, 640), "dikey": (512, 768), "yatay": (768, 512)},
 }
-ADIM = {"turbo": (1, 4, 1), "sd15": (2, 8, 4), "sdxl": (2, 8, 4), "anima": (4, 12, 8)}  # min, max, varsayılan
+ADIM = {"turbo": (1, 4, 1), "sd15": (2, 8, 4), "sdxl": (2, 8, 4), "anima": (4, 12, 6)}  # min, max, varsayılan
 REHBER = {"turbo": 0.0, "sd15": 1.0, "sdxl": 0.0, "anima": 1.0}
 MODEL_ICIN = {"sd1": "sd15", "sd2": "turbo", "sdxl": "sdxl", "anima": "anima"}
 pipes = {}
@@ -715,8 +715,8 @@ def test(arg):
     istekler = [{"prompt": "a red car"}]
     if ANIMA["durum"] == "hazir":
         istekler += [{"prompt": "1girl, red hair, smile, school uniform", "model": "anima"},
-                     {"prompt": "1girl, red hair, smile, school uniform", "model": "anima"},
-                     {"prompt": "1girl, blue hair, smile", "model": "anima", "boyut": "kare", "adim": 6}]
+                     {"prompt": "1girl, blue hair, smile", "model": "anima"},
+                     {"prompt": "1girl, blue hair, smile", "model": "anima", "adim": 4}]
     if XL["durum"] == "hazir" and os.environ.get("TEST_XL") == "1":
         istekler += [{"prompt": "1girl, red hair, smile", "model": "sdxl"}, {"prompt": "1girl, red hair, smile", "model": "sdxl"}]
     if arg.startswith("http"):

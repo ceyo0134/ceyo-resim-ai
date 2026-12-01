@@ -81,7 +81,7 @@
             <option value="turbo">Turbo (en hızlı)</option>
             <option value="sd15">SD 1.5 (LoRA uyumlu)</option>
             <option value="sdxl">SDXL Illustrious (anime, yavaş)</option>
-            <option value="anima">Anima Turbo (anime, yeni)</option>
+            <option value="anima">Anima Turbo (anime, çok yavaş)</option>
           </select>
         </div>
         <div>
@@ -169,12 +169,12 @@
 
   const $ = id => document.getElementById(id);
   let TOKEN = "", sunucuUrl = "", aktifRun = null, dongu = null, gecmis = [], loralar = [], oncekiAcik = false;
-  const ADIMLAR = { turbo: [1, 4, 1], sd15: [2, 8, 4], sdxl: [2, 8, 4], anima: [4, 12, 8] };
+  const ADIMLAR = { turbo: [1, 4, 1], sd15: [2, 8, 4], sdxl: [2, 8, 4], anima: [4, 12, 6] };
   const BOYUT_YAZI = {
     turbo: ["Kare 512×512", "Dikey 512×768", "Yatay 768×512"],
     sd15: ["Kare 512×512", "Dikey 512×768", "Yatay 768×512"],
     sdxl: ["Kare 768×768", "Dikey 640×896", "Yatay 896×640"],
-    anima: ["Kare 768×768", "Dikey 640×896", "Yatay 896×640"]
+    anima: ["Kare 640×640", "Dikey 512×768", "Yatay 768×512"]
   };
   const TABAN_MODEL = { sd1: "sd15", sd2: "turbo", sdxl: "sdxl", anima: "anima" };
   const TABAN_YAZI = { sd1: "SD 1.5", sd2: "Turbo", sdxl: "SDXL", anima: "Anima" };
