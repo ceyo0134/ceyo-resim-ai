@@ -11,9 +11,12 @@ ceyo:
   vae: model_anima/vae
   loras: loralar
 Y
+# İşlemci bf16 destekliyorsa bf16 (yarı bellek), yoksa 32 bit (bf16 taklidi çok yavaş)
+if grep -q -m1 'avx512_bf16\|amx_bf16' /proc/cpuinfo; then BF16="--bf16-unet --bf16-vae --bf16-text-enc"; else BF16=""; fi
+echo "ComfyUI hesap: ${BF16:-fp32}"
 cd ~/ComfyUI
 nohup ~/venv-comfy/bin/python main.py --cpu --listen 127.0.0.1 --port 8188 \
-  --bf16-unet --bf16-vae --bf16-text-enc --disable-auto-launch \
+  $BF16 --disable-auto-launch \
   --extra-model-paths-config /tmp/ceyo_yollar.yaml \
   --output-directory /tmp/comfy_cikti --temp-directory /tmp/comfy_gecici \
   > "$KOK/comfy.log" 2>&1 &

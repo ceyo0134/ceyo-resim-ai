@@ -64,7 +64,7 @@ DT = torch.bfloat16 if (bf16_var() and os.environ.get("FP32") != "1") else torch
 YB = DT == torch.bfloat16
 # Bellekte tahmini yer (GB). Bütçe aşılırsa eski model bellekten atılır.
 # SDXL her zaman bf16 (32 bit'te ~14 GB tutar, sığmaz).
-BOYUT_GB = {"turbo": 2.9 if YB else 5.4, "sd15": 3.6 if YB else 6.0, "sdxl": 7.3, "anima": 7.0}
+BOYUT_GB = {"turbo": 2.9 if YB else 5.4, "sd15": 3.6 if YB else 6.0, "sdxl": 7.3, "anima": 7.0 if YB else 11.0}
 COMFY = "http://127.0.0.1:8188"
 COMFY_CIKTI = os.environ.get("COMFY_CIKTI", "/tmp/comfy_cikti")
 BUTCE = ram_gb() - 1.5
@@ -148,7 +148,7 @@ def pipe_al(tur):
 
 def anima_hazirla():
     """Anima dosyalarını repodan indirir, ComfyUI'nin açılmasını bekler (arka planda)."""
-    if not os.path.isdir("model_anima/diffusion_models"):
+    if not os.path.isfile("model_anima/diffusion_models/anima-turbo-v1.1.safetensors"):
         ANIMA.update(durum="iniyor", mesaj="repodan iniyor (1-2 dk)")
         r = subprocess.run(["bash", "anima_getir.sh"], capture_output=True, text=True)
         if r.returncode != 0:
