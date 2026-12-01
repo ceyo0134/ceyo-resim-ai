@@ -1,0 +1,34 @@
+name: anima-kur
+# Bir kez çalışır: Anima-Turbo + Qwen3 0.6B + Qwen-Image VAE'yi indirip repoya "model-anima" release'i olarak koyar.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  kur:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: İndir
+        run: |
+          U=https://huggingface.co/circlestone-labs/Anima/resolve/main/split_files
+          mkdir -p model_anima/diffusion_models model_anima/text_encoders model_anima/vae
+          curl -sfL -o model_anima/diffusion_models/anima-turbo-v1.1.safetensors $U/diffusion_models/anima-turbo-v1.1.safetensors
+          curl -sfL -o model_anima/text_encoders/qwen_3_06b_base.safetensors $U/text_encoders/qwen_3_06b_base.safetensors
+          curl -sfL -o model_anima/vae/qwen_image_vae.safetensors $U/vae/qwen_image_vae.safetensors
+          du -sh model_anima/*/*
+      - name: ComfyUI ayarları (bilgi)
+        run: |
+          git clone -q https://github.com/comfyanonymous/ComfyUI /tmp/c && git -C /tmp/c rev-parse HEAD
+          grep -n "bf16\|fp32-unet\|--cpu\b\|text-enc" /tmp/c/comfy/cli_args.py | head -30
+      - name: Repoya koy
+        run: |
+          gh release delete model-anima -y --cleanup-tag 2>/dev/null || true
+          tar -c model_anima | split -b 1900M - /tmp/model.tar.part
+          gh release create model-anima /tmp/model.tar.part* --title "Model: Anima-Turbo v1.1" \
+            --notes "CircleStone Labs Anima (ticari olmayan lisans). Sunucu bu dosyaları otomatik kullanır. Silme."
