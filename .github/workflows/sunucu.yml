@@ -1,0 +1,74 @@
+name: sunucu
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sunucu
+  cancel-in-progress: true
+
+jobs:
+  calis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      GH_TOKEN: ${{ github.token }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        id: py
+        with:
+          python-version: "3.11"
+
+      - name: Paket önbelleği
+        id: venv
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/venv
+          key: venv-${{ runner.os }}-${{ steps.py.outputs.python-version }}-${{ hashFiles('requirements.txt') }}
+
+      - name: Paketleri kur
+        if: steps.venv.outputs.cache-hit != 'true'
+        run: |
+          python -m venv ~/venv
+          ~/venv/bin/pip install -q --upgrade pip
+          ~/venv/bin/pip install -q torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          ~/venv/bin/pip install -q -r requirements.txt
+
+      - name: Paketleri önbelleğe kaydet
+        if: steps.venv.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/venv
+          key: ${{ steps.venv.outputs.cache-primary-key }}
+
+      - name: Model önbelleği
+        id: model
+        uses: actions/cache/restore@v4
+        with:
+          path: model
+          key: model-sdturbo-taesd-v1
+
+      - name: Modeli getir
+        if: steps.model.outputs.cache-hit != 'true'
+        run: bash model_getir.sh
+
+      - name: Modeli önbelleğe kaydet
+        if: steps.model.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: model
+          key: model-sdturbo-taesd-v1
+
+      - name: Tünel aracını indir
+        run: |
+          curl -sL -o cloudflared https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64
+          chmod +x cloudflared
+
+      - name: Sunucu açık
+        run: bash calistir.sh

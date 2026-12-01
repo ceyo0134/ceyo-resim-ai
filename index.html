@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ceyo Resim AI</title>
+<style>
+  :root { --bg:#0e0f13; --kart:#181a21; --cizgi:#2a2d38; --yazi:#ececf1; --soluk:#9a9cab; --vurgu:#7c5cff; --yesil:#2fbf71; --kirmizi:#ef4f5f; --sari:#f2b84b; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--yazi); font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; padding:16px 14px 40px; }
+  .kap { max-width:640px; margin:0 auto; }
+  h1 { font-size:22px; margin:4px 0 14px; letter-spacing:.2px; }
+  h1 span { color:var(--vurgu); }
+  .kart { background:var(--kart); border:1px solid var(--cizgi); border-radius:14px; padding:14px; margin-bottom:14px; }
+  input, textarea, select { width:100%; background:#0f1116; color:var(--yazi); border:1px solid var(--cizgi); border-radius:10px; padding:12px; font:inherit; }
+  textarea { min-height:86px; resize:vertical; }
+  button { font:inherit; border:0; border-radius:10px; padding:12px 16px; cursor:pointer; color:#fff; background:var(--vurgu); font-weight:600; }
+  button:disabled { opacity:.45; cursor:default; }
+  button.ikincil { background:#2a2d38; }
+  button.kirmizi { background:var(--kirmizi); }
+  button.yesil { background:var(--yesil); }
+  .satir { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .satir > * { flex:1; }
+  .kucuk { font-size:13px; color:var(--soluk); }
+  .gizli { display:none !important; }
+  .durum { display:flex; align-items:center; gap:10px; font-weight:600; }
+  .nokta { width:12px; height:12px; border-radius:50%; background:var(--soluk); flex:0 0 12px; }
+  .nokta.acik { background:var(--yesil); box-shadow:0 0 10px var(--yesil); }
+  .nokta.bekle { background:var(--sari); animation:yanip 1s infinite; }
+  .nokta.kapali { background:var(--kirmizi); }
+  @keyframes yanip { 50% { opacity:.3; } }
+  label.kutu { display:flex; gap:8px; align-items:center; font-size:14px; color:var(--soluk); }
+  label.kutu input { width:auto; }
+  .ayar { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
+  .ayar label { font-size:13px; color:var(--soluk); display:block; margin-bottom:4px; }
+  #sonuc img { width:100%; border-radius:12px; display:block; }
+  .bilgi { margin-top:8px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .galeri { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .galeri img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; cursor:pointer; }
+  .hata { color:var(--kirmizi); font-size:14px; margin-top:8px; min-height:1em; }
+  .yukleniyor { height:4px; border-radius:4px; background:linear-gradient(90deg,transparent,var(--vurgu),transparent); background-size:200% 100%; animation:kay 1s linear infinite; margin-top:10px; }
+  @keyframes kay { from { background-position:200% 0; } to { background-position:-200% 0; } }
+</style>
+</head>
+<body>
+<div class="kap">
+  <h1>🎨 Ceyo <span>Resim AI</span></h1>
+
+  <!-- Giriş -->
+  <div id="girisKart" class="kart">
+    <div style="font-weight:600;margin-bottom:8px">GitHub token ile giriş</div>
+    <input id="token" type="password" placeholder="ghp_..." autocomplete="off">
+    <div class="satir" style="margin-top:10px">
+      <label class="kutu"><input id="hatirla" type="checkbox"> Bu cihazda hatırla</label>
+      <button id="girisBtn" style="flex:0 0 auto">Giriş</button>
+    </div>
+    <div class="kucuk" style="margin-top:8px">Token sadece bu tarayıcıda kalır; GitHub'a ve kendi sunucuna gider. Gerekli izinler: <b>repo</b> + <b>workflow</b>.</div>
+    <div id="girisHata" class="hata"></div>
+  </div>
+
+  <!-- Ana ekran -->
+  <div id="anaEkran" class="gizli">
+    <div class="kart">
+      <div class="satir">
+        <div class="durum"><div id="nokta" class="nokta"></div><span id="durumYazi">Kontrol ediliyor...</span></div>
+        <button id="acBtn" class="yesil" style="flex:0 0 auto">Aç</button>
+        <button id="kapatBtn" class="kirmizi gizli" style="flex:0 0 auto">Kapat</button>
+      </div>
+      <div id="durumDetay" class="kucuk" style="margin-top:6px"></div>
+    </div>
+
+    <div class="kart">
+      <textarea id="prompt" placeholder="Ne çizeyim? (İngilizce daha iyi çalışır: a red sports car at night, neon city, rain)"></textarea>
+      <div class="ayar">
+        <div>
+          <label>Boyut</label>
+          <select id="boyut">
+            <option value="kare">Kare 512×512</option>
+            <option value="dikey">Dikey 512×768</option>
+            <option value="yatay">Yatay 768×512</option>
+          </select>
+        </div>
+        <div>
+          <label>Adım: <b id="adimYazi">1</b> (çok = daha detaylı, yavaş)</label>
+          <input id="adim" type="range" min="1" max="4" value="1" style="padding:0">
+        </div>
+        <div>
+          <label>Tohum (boş = rastgele)</label>
+          <input id="tohum" inputmode="numeric" placeholder="rastgele">
+        </div>
+        <div style="display:flex;align-items:end">
+          <label class="kutu" style="margin:0"><input id="kalite" type="checkbox"> Yüksek kalite (yavaş)</label>
+        </div>
+      </div>
+      <button id="cizBtn" style="width:100%;margin-top:12px" disabled>Çiz</button>
+      <div id="cizYuk" class="yukleniyor gizli"></div>
+      <div id="cizHata" class="hata"></div>
+    </div>
+
+    <div id="sonuc" class="kart gizli">
+      <img id="sonucImg" alt="Üretilen resim">
+      <div class="bilgi kucuk">
+        <span id="sonucBilgi"></span>
+        <a id="indir" download="ceyo-resim.jpg" style="color:var(--vurgu)">İndir</a>
+      </div>
+    </div>
+
+    <div id="galeriKart" class="kart gizli">
+      <div class="kucuk" style="margin-bottom:8px">Bu oturumda çizilenler</div>
+      <div id="galeri" class="galeri"></div>
+    </div>
+
+    <button id="cikisBtn" class="ikincil" style="width:100%">Çıkış yap</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Repo adı: GitHub Pages'teyse adresten bulunur, değilse varsayılan.
+  let REPO = "ceyo0134/ceyo-resim-ai";
+  const m = location.hostname.match(/^([^.]+)\.github\.io$/);
+  const yolRepo = location.pathname.split("/").filter(Boolean)[0];
+  if (m && yolRepo) REPO = m[1] + "/" + yolRepo;
+  const WF = "sunucu.yml";
+
+  const $ = id => document.getElementById(id);
+  let TOKEN = "", sunucuUrl = "", aktifRun = null, dongu = null, gecmis = [];
+
+  const depo = {
+    al() { try { return sessionStorage.getItem("ceyoTok") || localStorage.getItem("ceyoTok") || ""; } catch { return ""; } },
+    koy(t, kalici) { try { (kalici ? localStorage : sessionStorage).setItem("ceyoTok", t); } catch {} },
+    sil() { try { sessionStorage.removeItem("ceyoTok"); localStorage.removeItem("ceyoTok"); } catch {} }
+  };
+
+  async function gh(yol, ayar = {}) {
+    const r = await fetch("https://api.github.com/" + yol, {
+      cache: "no-store",
+      ...ayar,
+      headers: { "Authorization": "token " + TOKEN, "Accept": "application/vnd.github+json", ...(ayar.headers || {}) }
+    });
+    return r;
+  }
+
+  async function giris(tok) {
+    TOKEN = tok.trim();
+    $("girisHata").textContent = "";
+    if (!TOKEN) { $("girisHata").textContent = "Token gir."; return false; }
+    $("girisBtn").disabled = true;
+    try {
+      const r = await gh("repos/" + REPO);
+      if (r.status === 401) throw new Error("Token geçersiz veya süresi dolmuş.");
+      if (r.status === 404) throw new Error("Repo bulunamadı (" + REPO + ") ya da token'ın erişimi yok.");
+      const d = await r.json();
+      if (!d.permissions || !d.permissions.push) throw new Error("Bu token'ın repoya yazma yetkisi yok.");
+      $("girisKart").classList.add("gizli");
+      $("anaEkran").classList.remove("gizli");
+      durumKontrol();
+      dongu = setInterval(durumKontrol, 6000);
+      return true;
+    } catch (e) {
+      $("girisHata").textContent = e.message || "Bağlanılamadı.";
+      TOKEN = "";
+      return false;
+    } finally { $("girisBtn").disabled = false; }
+  }
+
+  function durumGoster(tur, yazi, detay = "") {
+    $("nokta").className = "nokta " + tur;
+    $("durumYazi").textContent = yazi;
+    $("durumDetay").textContent = detay;
+    const acik = tur === "acik", calisiyor = tur === "acik" || tur === "bekle";
+    $("acBtn").classList.toggle("gizli", calisiyor);
+    $("kapatBtn").classList.toggle("gizli", !calisiyor);
+    $("cizBtn").disabled = !acik;
+  }
+
+  async function durumKontrol() {
+    try {
+      const r = await gh(`repos/${REPO}/actions/workflows/${WF}/runs?per_page=5`);
+      if (!r.ok) { durumGoster("kapali", "Durum okunamadı", "GitHub hatası: " + r.status); return; }
+      const d = await r.json();
+      const run = (d.workflow_runs || []).find(x => ["queued", "in_progress", "waiting", "requested", "pending"].includes(x.status));
+      if (!run) { aktifRun = null; sunucuUrl = ""; durumGoster("kapali", "Kapalı", "Açmak için Aç'a bas."); return; }
+      aktifRun = run.id;
+
+      // Sunucu adresi hazır mı?
+      const dr = await gh(`repos/${REPO}/contents/durum.json?ref=durum`, { headers: { "Accept": "application/vnd.github.raw+json" } });
+      if (dr.ok) {
+        const durum = await dr.json();
+        if (String(durum.run_id) === String(run.id)) {
+          try {
+            const p = await fetch(durum.url + "/durum", { cache: "no-store" });
+            if (p.ok) {
+              const pd = await p.json();
+              sunucuUrl = durum.url;
+              const dk = Math.round((Date.now() - new Date(run.run_started_at || run.created_at)) / 60000);
+              durumGoster("acik", "Açık", `${pd.mesgul ? "Şu an çiziyor · " : ""}${dk} dk'dır açık (en fazla ~5,8 saat)`);
+              return;
+            }
+          } catch {}
+        }
+      }
+      sunucuUrl = "";
+      // Hangi adımda?
+      let adim = run.status === "queued" ? "Sırada bekliyor" : "Başlıyor";
+      try {
+        const jr = await gh(`repos/${REPO}/actions/runs/${run.id}/jobs`);
+        const j = (await jr.json()).jobs?.[0];
+        const s = j?.steps?.find(x => x.status === "in_progress");
+        if (s) adim = s.name;
+      } catch {}
+      durumGoster("bekle", "Açılıyor...", "Adım: " + adim + (adim === "Modeli getir" ? " (ilk seferde birkaç dakika sürer)" : ""));
+    } catch (e) {
+      durumGoster("kapali", "Bağlantı hatası", String(e.message || e));
+    }
+  }
+
+  async function ac() {
+    $("acBtn").disabled = true;
+    try {
+      const r = await gh(`repos/${REPO}/actions/workflows/${WF}/dispatches`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ref: "main" })
+      });
+      if (r.status !== 204) {
+        const t = await r.text();
+        throw new Error(r.status === 403 || r.status === 404 ? "Token'da 'workflow' izni yok gibi." : "Açılamadı: " + r.status + " " + t.slice(0, 120));
+      }
+      durumGoster("bekle", "Açılıyor...", "İstek gönderildi");
+      setTimeout(durumKontrol, 3000);
+    } catch (e) { durumGoster("kapali", "Açılamadı", e.message); }
+    finally { $("acBtn").disabled = false; }
+  }
+
+  async function kapat() {
+    if (!aktifRun) return;
+    $("kapatBtn").disabled = true;
+    try {
+      await gh(`repos/${REPO}/actions/runs/${aktifRun}/cancel`, { method: "POST" });
+      durumGoster("bekle", "Kapanıyor...", "");
+      setTimeout(durumKontrol, 4000);
+    } finally { $("kapatBtn").disabled = false; }
+  }
+
+  async function ciz() {
+    const prompt = $("prompt").value.trim();
+    $("cizHata").textContent = "";
+    if (!prompt) { $("cizHata").textContent = "Bir şey yaz."; return; }
+    if (!sunucuUrl) { $("cizHata").textContent = "Sunucu açık değil."; return; }
+    $("cizBtn").disabled = true; $("cizYuk").classList.remove("gizli");
+    const bas = Date.now();
+    try {
+      const r = await fetch(sunucuUrl + "/ciz", {
+        method: "POST",
+        headers: { "Authorization": "token " + TOKEN, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          prompt, adim: +$("adim").value, boyut: $("boyut").value,
+          tohum: $("tohum").value.trim() || null, kalite: $("kalite").checked
+        })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.hata || ("Hata " + r.status));
+      const toplam = ((Date.now() - bas) / 1000).toFixed(1);
+      $("sonucImg").src = d.resim;
+      $("indir").href = d.resim;
+      $("indir").download = "ceyo-" + d.tohum + ".jpg";
+      $("sonucBilgi").textContent = `${d.boyut} · ${d.adim} adım · tohum ${d.tohum} · çizim ${d.sure} sn (toplam ${toplam} sn)`;
+      $("sonuc").classList.remove("gizli");
+      gecmis.unshift(d);
+      galeriCiz();
+    } catch (e) {
+      $("cizHata").textContent = e.message || "Çizilemedi.";
+      durumKontrol();
+    } finally {
+      $("cizBtn").disabled = !sunucuUrl; $("cizYuk").classList.add("gizli");
+    }
+  }
+
+  function galeriCiz() {
+    const g = $("galeri"); g.innerHTML = "";
+    gecmis.slice(0, 30).forEach(d => {
+      const im = new Image(); im.src = d.resim; im.alt = "";
+      im.onclick = () => { $("sonucImg").src = d.resim; $("indir").href = d.resim; $("tohum").value = d.tohum; window.scrollTo({ top: 0, behavior: "smooth" }); };
+      g.appendChild(im);
+    });
+    $("galeriKart").classList.toggle("gizli", gecmis.length < 2);
+  }
+
+  $("girisBtn").onclick = async () => {
+    const t = $("token").value;
+    if (await giris(t)) { depo.koy(t.trim(), $("hatirla").checked); $("token").value = ""; }
+  };
+  $("token").addEventListener("keydown", e => { if (e.key === "Enter") $("girisBtn").click(); });
+  $("acBtn").onclick = ac;
+  $("kapatBtn").onclick = kapat;
+  $("cizBtn").onclick = ciz;
+  $("prompt").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) ciz(); });
+  $("adim").oninput = () => { $("adimYazi").textContent = $("adim").value; };
+  $("cikisBtn").onclick = () => {
+    depo.sil(); TOKEN = ""; sunucuUrl = ""; clearInterval(dongu);
+    $("anaEkran").classList.add("gizli"); $("girisKart").classList.remove("gizli");
+  };
+
+  const kayitli = depo.al();
+  if (kayitli) giris(kayitli);
+})();
+</script>
+</body>
+</html>
