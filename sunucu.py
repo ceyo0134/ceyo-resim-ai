@@ -469,7 +469,9 @@ class Isleyici(BaseHTTPRequestHandler):
             self._json(500, {"hata": "Sunucu hatası: " + str(e)[:150]})
 
     def log_message(self, fmt, *args):
-        print("istek:", fmt % args, flush=True)
+        # Repo public olunca Actions logları herkese açık: sadece yöntem + yol yazılır,
+        # yazdığın şey (prompt), resimler ve token asla loglanmaz.
+        print("istek:", self.command, urllib.parse.urlparse(self.path).path, flush=True)
 
 
 def baslangic():

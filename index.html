@@ -145,7 +145,10 @@
     </div>
 
     <div id="galeriKart" class="kart gizli">
-      <div class="kucuk" style="margin-bottom:8px">Bu oturumda çizilenler</div>
+      <div class="satir" style="margin-bottom:8px">
+        <div class="kucuk">Galerin (sadece bu tarayıcıda durur)</div>
+        <button id="galeriSilBtn" class="ikincil" style="flex:0 0 auto;padding:6px 10px;font-size:13px">Hepsini sil</button>
+      </div>
       <div id="galeri" class="galeri"></div>
     </div>
 
@@ -409,8 +412,11 @@
       $("indir").download = "ceyo-" + d.tohum + ".jpg";
       $("sonucBilgi").textContent = `${d.model === "sd15" ? "SD 1.5" : "Turbo"}${d.lora ? " + " + d.lora : ""} · ${d.boyut} · ${d.adim} adım · tohum ${d.tohum} · çizim ${d.sure} sn (toplam ${toplam} sn)`;
       $("sonuc").classList.remove("gizli");
+      d.id = Date.now() + "_" + d.tohum;
+      d.zaman = Date.now();
       gecmis.unshift(d);
       galeriCiz();
+      galeriKaydet(d);
     } catch (e) {
       $("cizHata").textContent = e.message || "Çizilemedi.";
       durumKontrol();
@@ -419,14 +425,45 @@
     }
   }
 
+  // ---------- Galeri: tarayıcının kendi deposunda (IndexedDB) durur, hiçbir sunucuya gitmez.
+  function vt() {
+    return new Promise((ok, red) => {
+      try {
+        const r = indexedDB.open("ceyoResimAI", 1);
+        r.onupgradeneeded = () => r.result.createObjectStore("resimler", { keyPath: "id" });
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => red(r.error);
+      } catch (e) { red(e); }
+    });
+  }
+  async function galeriKaydet(d) {
+    try { const db = await vt(); db.transaction("resimler", "readwrite").objectStore("resimler").put(d); } catch {}
+  }
+  async function galeriYukle() {
+    try {
+      const db = await vt();
+      const hepsi = await new Promise((ok, red) => {
+        const r = db.transaction("resimler").objectStore("resimler").getAll();
+        r.onsuccess = () => ok(r.result || []); r.onerror = () => red(r.error);
+      });
+      gecmis = hepsi.sort((a, b) => (b.zaman || 0) - (a.zaman || 0));
+      galeriCiz();
+    } catch {}
+  }
+  async function galeriSil() {
+    if (!confirm("Galerideki bütün resimler bu tarayıcıdan silinsin mi?")) return;
+    try { const db = await vt(); db.transaction("resimler", "readwrite").objectStore("resimler").clear(); } catch {}
+    gecmis = []; galeriCiz();
+  }
+
   function galeriCiz() {
     const g = $("galeri"); g.innerHTML = "";
-    gecmis.slice(0, 30).forEach(d => {
+    gecmis.slice(0, 60).forEach(d => {
       const im = new Image(); im.src = d.resim; im.alt = "";
       im.onclick = () => { $("sonucImg").src = d.resim; $("indir").href = d.resim; $("tohum").value = d.tohum; window.scrollTo({ top: 0, behavior: "smooth" }); };
       g.appendChild(im);
     });
-    $("galeriKart").classList.toggle("gizli", gecmis.length < 2);
+    $("galeriKart").classList.toggle("gizli", gecmis.length < 1);
   }
 
   $("girisBtn").onclick = async () => {
@@ -440,6 +477,7 @@
   $("prompt").addEventListener("keydown", e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) ciz(); });
   $("adim").oninput = () => { $("adimYazi").textContent = $("adim").value; };
   $("model").onchange = modelDegisti;
+  $("galeriSilBtn").onclick = galeriSil;
   $("loraSec").onchange = loraSecildi;
   $("agirlik").oninput = () => { $("agirlikYazi").textContent = $("agirlik").value; };
   $("loraEkleBtn").onclick = loraEkle;
@@ -450,6 +488,7 @@
     $("anaEkran").classList.add("gizli"); $("girisKart").classList.remove("gizli");
   };
 
+  galeriYukle();
   const kayitli = depo.al();
   if (kayitli) giris(kayitli);
 })();
