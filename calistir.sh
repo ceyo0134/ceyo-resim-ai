@@ -19,9 +19,40 @@ durum_yaz() {
   fi
 }
 
+echo "İşlemci çekirdeği: $(nproc), RAM: $(free -g | awk '/Mem/{print $2}') GB"
 ~/venv/bin/python sunucu.py > sunucu.log 2>&1 &
 SPID=$!
-./cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8000 > tunel.log 2>&1 &
+TPID=""
+
+# Tünel aç: önce Cloudflare (birkaç deneme), olmazsa localhost.run. Adresi URL'e yazar.
+tunel_ac() {
+  URL=""
+  for deneme in 1 2 3 4; do
+    : > tunel.log
+    ./cloudflared tunnel --no-autoupdate --url http://127.0.0.1:8000 > tunel.log 2>&1 &
+    TPID=$!
+    for _ in $(seq 1 30); do
+      URL=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' tunel.log | grep -v api.trycloudflare | head -1 || true)
+      [ -n "$URL" ] && return 0
+      kill -0 "$TPID" 2>/dev/null || break
+      sleep 2
+    done
+    kill "$TPID" 2>/dev/null; cat tunel.log | tail -3
+    echo "Cloudflare tüneli açılamadı (deneme $deneme), bekleniyor..."
+    sleep $((deneme * 15))
+  done
+  echo "Yedek tünel: localhost.run"
+  : > tunel.log
+  ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes \
+    -R 80:127.0.0.1:8000 nokey@localhost.run > tunel.log 2>&1 &
+  TPID=$!
+  for _ in $(seq 1 30); do
+    URL=$(grep -o 'https://[a-z0-9]*\.lhr\.life' tunel.log | head -1 || true)
+    [ -n "$URL" ] && return 0
+    sleep 2
+  done
+  return 1
+}
 
 echo "Sunucu hazırlanıyor..."
 for _ in $(seq 1 300); do
@@ -31,16 +62,22 @@ for _ in $(seq 1 300); do
 done
 cat sunucu.log
 
-URL=""
-for _ in $(seq 1 60); do
-  URL=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' tunel.log | head -1 || true)
-  [ -n "$URL" ] && break
-  sleep 2
-done
-if [ -z "$URL" ]; then cat tunel.log; exit 1; fi
-
+tunel_ac || { cat tunel.log; exit 1; }
 durum_yaz "$URL"
 echo "HAZIR: $URL"
-
 tail -n0 -f sunucu.log &
-wait "$SPID"
+
+# Bekçi: sunucu ölürse çık, tünel düşerse yeniden aç.
+while kill -0 "$SPID" 2>/dev/null; do
+  sleep 20
+  if ! kill -0 "$TPID" 2>/dev/null || ! curl -sf -m 15 "$URL/durum" >/dev/null; then
+    sleep 10
+    if ! curl -sf -m 15 "$URL/durum" >/dev/null; then
+      echo "Tünel düştü, yeniden açılıyor..."
+      kill "$TPID" 2>/dev/null
+      tunel_ac && durum_yaz "$URL" && echo "YENİ ADRES: $URL"
+    fi
+  fi
+done
+cat sunucu.log | tail -20
+exit 1
