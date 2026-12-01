@@ -67,6 +67,8 @@ def yukle(tur):
         p = AutoPipelineForText2Image.from_pretrained("model15/sd15", variant="fp16", torch_dtype=torch.float32)
         p.scheduler = LCMScheduler.from_config(p.scheduler.config)
         p.load_lora_weights("model15/lcm", weight_name="pytorch_lora_weights.safetensors", adapter_name="lcm")
+        p.fuse_lora(lora_scale=1.0)  # LCM modele gömülür: her adımda ek yük olmaz
+        p.unload_lora_weights()
     p.set_progress_bar_config(disable=True)
     p._vae_tam = p.vae
     p._vae_hizli = AutoencoderTiny.from_pretrained("model/taesd", torch_dtype=torch.float32)
@@ -305,9 +307,6 @@ def ciz(istek):
         t = time.time()
         p = pipe_al(tur)
         isimler, gucler = [], []
-        if tur == "sd15":
-            isimler.append("lcm")
-            gucler.append(1.0)
         if bilgi:
             if lora not in p._loralar:
                 try:
