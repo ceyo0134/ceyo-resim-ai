@@ -106,6 +106,13 @@ jobs:
           fi
           ls -la loralar
 
+      - name: Takas alanı (RAM yetmezse)
+        run: |
+          sudo swapoff -a || true
+          sudo fallocate -l 10G /mnt/takas || sudo dd if=/dev/zero of=/mnt/takas bs=1M count=10240
+          sudo chmod 600 /mnt/takas && sudo mkswap /mnt/takas >/dev/null && sudo swapon /mnt/takas
+          free -g
+
       - name: Deneme
         if: inputs.test_lora != ''
         run: |

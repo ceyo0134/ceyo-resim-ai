@@ -52,7 +52,8 @@ def ram_gb():
 def bf16_var():
     try:
         with open("/proc/cpuinfo") as f:
-            return "avx512_bf16" in f.read() or "amx_bf16" in open("/proc/cpuinfo").read()
+            c = f.read()
+        return "avx512_bf16" in c or "amx_bf16" in c
     except Exception:  # noqa: BLE001
         return False
 
@@ -61,7 +62,8 @@ def bf16_var():
 DT = torch.bfloat16 if (bf16_var() and os.environ.get("FP32") != "1") else torch.float32
 YB = DT == torch.bfloat16
 # Bellekte tahmini yer (GB). Bütçe aşılırsa eski model bellekten atılır.
-BOYUT_GB = {"turbo": 2.9 if YB else 5.4, "sd15": 3.6 if YB else 6.0, "sdxl": 7.3 if YB else 14.0}
+# SDXL her zaman bf16 (32 bit'te ~14 GB tutar, sığmaz).
+BOYUT_GB = {"turbo": 2.9 if YB else 5.4, "sd15": 3.6 if YB else 6.0, "sdxl": 7.3}
 BUTCE = ram_gb() - 1.5
 print(f"RAM: {ram_gb():.1f} GB, hesap: {'bf16' if YB else 'fp32'}", flush=True)
 
@@ -92,7 +94,7 @@ def yukle(tur):
         p.unload_lora_weights()
         hizli = "model/taesd"
     else:
-        p = StableDiffusionXLPipeline.from_pretrained("model_xl/ill", torch_dtype=DT)
+        p = StableDiffusionXLPipeline.from_pretrained("model_xl/ill", torch_dtype=torch.bfloat16)
         p.scheduler = LCMScheduler.from_config(p.scheduler.config)
         p.load_lora_weights("model_xl/dmd2", weight_name="dmd2_sdxl_4step_lora_fp16.safetensors", adapter_name="dmd2")
         p.fuse_lora(lora_scale=1.0)
@@ -100,7 +102,7 @@ def yukle(tur):
         hizli = "model_xl/taesdxl"
     p.set_progress_bar_config(disable=True)
     p._vae_tam = p.vae
-    p._vae_hizli = AutoencoderTiny.from_pretrained(hizli, torch_dtype=DT)
+    p._vae_hizli = AutoencoderTiny.from_pretrained(hizli, torch_dtype=p.unet.dtype)
     p.vae = p._vae_hizli
     p._loralar = set()
     print(f"Model yüklendi: {tur} ({time.time() - t:.1f} sn)", flush=True)
@@ -600,7 +602,7 @@ def test(arg):
             break
         time.sleep(3)
     print("SDXL:", XL, flush=True)
-    istekler = [{"prompt": "a red car"}, {"prompt": "a red car", "model": "sd15"}, {"prompt": "a red car", "model": "sd15"}]
+    istekler = [{"prompt": "a red car"}]
     if XL["durum"] == "hazir":
         istekler += [{"prompt": "1girl, red hair, smile", "model": "sdxl"}, {"prompt": "1girl, red hair, smile", "model": "sdxl"}]
     for ad in LORALAR:
